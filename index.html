@@ -3,192 +3,153 @@
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
-<title>Deriv Pro Trader - Panel en Vivo</title>
+<title>Deriv Pro Trader - Panel con Gráfico</title>
+<script src="https://cdn.jsdelivr.net/npm/chart.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/chartjs-plugin-annotation"></script>
 <style>
   :root { --bg: #0d1117; --card: #161b22; --border: #30363d; --text: #c9d1d9; --green: #2ea043; --red: #da3633; --blue: #58a6ff; --yellow: #d29922; --purple: #a371f7; }
   * { box-sizing: border-box; margin: 0; padding: 0; font-family: 'Segoe UI', system-ui, sans-serif; }
   body { background: var(--bg); color: var(--text); padding: 15px; font-size: 13px; }
-  .container { max-width: 1400px; margin: 0 auto; }
+  .container { max-width: 1600px; margin: 0 auto; }
   .grid { display: grid; grid-template-columns: 1fr 1fr; gap: 15px; }
   .card { background: var(--card); border: 1px solid var(--border); border-radius: 8px; padding: 15px; margin-bottom: 15px; }
   .card h3 { color: var(--blue); margin-bottom: 10px; font-size: 14px; border-bottom: 1px solid var(--border); padding-bottom: 5px; }
   .form-group { margin-bottom: 10px; }
   .form-group label { display: block; color: #8b949e; margin-bottom: 3px; font-size: 11px; }
   select, input { width: 100%; background: var(--bg); color: var(--text); border: 1px solid var(--border); padding: 6px; border-radius: 4px; }
-  .btn { width: 100%; padding: 10px; border: none; border-radius: 4px; cursor: pointer; font-weight: bold; margin-top: 5px; }
+  .btn { padding: 10px 15px; border: none; border-radius: 4px; cursor: pointer; font-weight: bold; margin: 5px; }
   .btn-primary { background: var(--green); color: white; }
   .btn-danger { background: var(--red); color: white; }
+  .btn-call { background: var(--green); color: white; font-size: 16px; padding: 15px 30px; }
+  .btn-put { background: var(--red); color: white; font-size: 16px; padding: 15px 30px; }
+  .btn-close { background: var(--yellow); color: black; }
   .btn:disabled { background: var(--border); color: #8b949e; cursor: not-allowed; }
   .status-badge { display: inline-block; padding: 4px 10px; border-radius: 10px; font-size: 11px; font-weight: bold; }
   .status-connected { background: #1a4d2e; color: var(--green); }
   .status-disconnected { background: #4d1a1a; color: var(--red); }
   
-  /* ✅ LOG DETALLADO */
-  .log-container { height: 400px; overflow-y: auto; background: #010409; padding: 10px; border-radius: 4px; font-family: 'Courier New', monospace; font-size: 11px; }
-  .log-entry { margin-bottom: 2px; padding: 3px 5px; border-left: 3px solid var(--border); }
+  /* GRÁFICO */
+  .chart-container { position: relative; height: 400px; width: 100%; background: #010409; border-radius: 8px; padding: 10px; }
+  .chart-controls { display: flex; gap: 10px; margin-bottom: 10px; flex-wrap: wrap; }
+  .chart-legend { display: flex; gap: 15px; font-size: 11px; margin-top: 10px; }
+  .legend-item { display: flex; align-items: center; gap: 5px; }
+  .legend-color { width: 20px; height: 3px; }
+  
+  /* BOTONES DE OPERACIÓN */
+  .trade-buttons { display: flex; gap: 10px; margin-top: 15px; justify-content: center; }
+  .trade-info { text-align: center; margin-top: 10px; font-size: 12px; color: #8b949e; }
+  
+  /* SEÑALES */
+  .signal-indicator { 
+    position: absolute; 
+    top: 20px; 
+    right: 20px; 
+    background: rgba(0,0,0,0.8); 
+    padding: 10px 15px; 
+    border-radius: 6px; 
+    font-size: 14px; 
+    font-weight: bold;
+    border: 2px solid var(--yellow);
+  }
+  .signal-call { color: var(--green); border-color: var(--green); }
+  .signal-put { color: var(--red); border-color: var(--red); }
+  .signal-neutral { color: #8b949e; border-color: #8b949e; }
+  
+  .log-container { height: 200px; overflow-y: auto; background: #010409; padding: 10px; border-radius: 4px; font-family: monospace; font-size: 11px; }
+  .log-entry { margin-bottom: 2px; padding: 2px 5px; border-left: 2px solid var(--border); }
   .log-info { border-color: var(--blue); color: var(--blue); }
-  .log-success { border-color: var(--green); color: var(--green); font-weight: bold; }
+  .log-success { border-color: var(--green); color: var(--green); }
   .log-error { border-color: var(--red); color: var(--red); }
-  .log-trade { border-color: var(--yellow); color: var(--yellow); font-weight: bold; }
-  .log-analysis { border-color: var(--purple); color: #d4b3ff; background: rgba(163, 113, 247, 0.05); }
-  .log-tick { border-color: #8b949e; color: #8b949e; font-size: 10px; }
-  .log-heartbeat { border-color: #00ffff; color: #00ffff; }
-  .log-signal { border-color: var(--green); color: var(--green); background: rgba(46, 160, 67, 0.1); font-weight: bold; }
+  .log-trade { border-color: var(--yellow); color: var(--yellow); }
   
   .stats-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
   .stat-item { background: var(--bg); padding: 8px; border-radius: 4px; }
   .stat-label { font-size: 10px; color: #8b949e; }
   .stat-value { font-size: 14px; font-weight: bold; color: var(--green); }
   .stat-value.red { color: var(--red); }
-  
-  /* ✅ PULSO VISUAL */
-  .pulse-container {
-    display: flex;
-    align-items: center;
-    justify-content: center;
-    padding: 15px;
-    background: var(--bg);
-    border-radius: 8px;
-    margin-bottom: 10px;
-    border: 1px solid var(--border);
-  }
-  .pulse-dot {
-    width: 20px;
-    height: 20px;
-    border-radius: 50%;
-    background: var(--red);
-    margin-right: 15px;
-    transition: all 0.3s;
-  }
-  .pulse-dot.active {
-    background: var(--green);
-    animation: heartbeat 1s infinite;
-  }
-  @keyframes heartbeat {
-    0%, 100% { transform: scale(1); box-shadow: 0 0 0 0 rgba(46, 160, 67, 0.7); }
-    50% { transform: scale(1.2); box-shadow: 0 0 0 15px rgba(46, 160, 67, 0); }
-  }
-  .pulse-text { font-size: 14px; font-weight: bold; }
-  .pulse-text.active { color: var(--green); }
-  .pulse-text.inactive { color: var(--red); }
-  
-  /* ✅ TICKER DE PRECIO EN VIVO */
-  .price-ticker {
-    background: linear-gradient(135deg, #1a4d2e 0%, #0d1117 100%);
-    border: 2px solid var(--green);
-    border-radius: 8px;
-    padding: 15px;
-    text-align: center;
-    margin-bottom: 15px;
-  }
-  .price-value {
-    font-size: 36px;
-    font-weight: bold;
-    color: var(--green);
-    font-family: 'Courier New', monospace;
-    transition: color 0.3s;
-  }
-  .price-value.up { color: var(--green); }
-  .price-value.down { color: var(--red); }
-  .price-label { font-size: 11px; color: #8b949e; margin-top: 5px; }
-  .price-change { font-size: 12px; margin-top: 5px; }
-  
-  /* ✅ INDICADORES DETALLADOS */
-  .indicators-grid {
-    display: grid;
-    grid-template-columns: repeat(3, 1fr);
-    gap: 6px;
-    margin-top: 10px;
-  }
-  .indicator-item {
-    background: var(--bg);
-    padding: 6px;
-    border-radius: 4px;
-    font-size: 10px;
-  }
-  .indicator-label { color: #8b949e; font-size: 9px; }
-  .indicator-val { font-weight: bold; color: var(--text); font-family: 'Courier New', monospace; }
-  
-  .bot-status-panel { background: linear-gradient(135deg, #1a4d2e 0%, #0d1117 100%); border: 2px solid var(--green); border-radius: 8px; padding: 15px; margin-bottom: 15px; }
-  .bot-status-panel.inactive { background: linear-gradient(135deg, #4d1a1a 0%, #0d1117 100%); border-color: var(--red); }
-  .status-row { display: flex; justify-content: space-between; padding: 4px 0; border-bottom: 1px solid rgba(255,255,255,0.1); font-size: 11px; }
-  .status-row:last-child { border-bottom: none; }
-  .status-label { color: #8b949e; }
-  .status-value { font-weight: bold; }
-  .status-value.ok { color: var(--green); }
-  .status-value.warn { color: var(--yellow); }
-  .status-value.err { color: var(--red); }
 </style>
 </head>
 <body>
 
 <div class="container">
-  <!-- ✅ TICKER DE PRECIO EN VIVO -->
-  <div class="price-ticker">
-    <div class="price-label">💹 PRECIO EN VIVO - <span id="symbolLabel">R_75</span></div>
-    <div class="price-value" id="livePrice">0.0000</div>
-    <div class="price-change" id="priceChange">Esperando datos...</div>
+  <!-- TICKER DE PRECIO -->
+  <div style="background: linear-gradient(135deg, #1a4d2e 0%, #0d1117 100%); border: 2px solid var(--green); border-radius: 8px; padding: 15px; text-align: center; margin-bottom: 15px;">
+    <div style="font-size: 11px; color: #8b949e;">💹 PRECIO EN VIVO - <span id="symbolLabel">R_75</span></div>
+    <div id="livePrice" style="font-size: 36px; font-weight: bold; color: var(--green); font-family: 'Courier New', monospace;">0.0000</div>
+    <div id="priceChange" style="font-size: 12px; margin-top: 5px;">Esperando datos...</div>
   </div>
 
   <div class="grid">
     <div>
-      <!-- ✅ PULSO VISUAL -->
-      <div class="pulse-container">
-        <div class="pulse-dot" id="pulseDot"></div>
-        <div class="pulse-text inactive" id="pulseText">BOT INACTIVO</div>
-      </div>
-
-      <!-- ✅ PANEL DE ESTADO -->
-      <div id="botStatusPanel" class="bot-status-panel inactive">
-        <h3 style="color: white;">🔍 Estado del Bot</h3>
-        <div class="status-row">
-          <span class="status-label">Estado:</span>
-          <span class="status-value" id="botStatusText">Desconectado</span>
-        </div>
-        <div class="status-row">
-          <span class="status-label">Cuenta:</span>
-          <span class="status-value" id="activeAccount">---</span>
-        </div>
-        <div class="status-row">
-          <span class="status-label">Estrategia:</span>
-          <span class="status-value" id="activeStrategy">---</span>
-        </div>
-        <div class="status-row">
-          <span class="status-label">Umbral:</span>
-          <span class="status-value" id="activeThreshold">---</span>
-        </div>
-        <div class="status-row">
-          <span class="status-label">Análisis realizados:</span>
-          <span class="status-value ok" id="analysisCount">0</span>
-        </div>
-        <div class="status-row">
-          <span class="status-label">Ticks recibidos:</span>
-          <span class="status-value" id="tickCount">0</span>
-        </div>
-        <div class="status-row">
-          <span class="status-label">Velas:</span>
-          <span class="status-value" id="candlesCount">0</span>
-        </div>
-        <div class="status-row">
-          <span class="status-label">Último análisis:</span>
-          <span class="status-value" id="timeSinceAnalysis">---</span>
-        </div>
-      </div>
-
+      <!-- GRÁFICO EN TIEMPO REAL -->
       <div class="card">
-        <h3>🔌 Conexión</h3>
-        <div style="text-align: center; margin-bottom: 10px;">
-          <span id="statusBadge" class="status-badge status-disconnected">Desconectado</span>
+        <h3>📈 Gráfico en Tiempo Real</h3>
+        <div class="chart-controls">
+          <select id="chartSymbol" onchange="changeSymbol()">
+            <option value="R_10">Volatility 10</option>
+            <option value="R_25">Volatility 25</option>
+            <option value="R_50">Volatility 50</option>
+            <option value="R_75" selected>Volatility 75</option>
+            <option value="R_100">Volatility 100</option>
+          </select>
+          <select id="chartGranularity" onchange="changeSymbol()">
+            <option value="60">1 minuto</option>
+            <option value="300" selected>5 minutos</option>
+            <option value="900">15 minutos</option>
+          </select>
+          <button class="btn btn-primary" onclick="refreshChart()">🔄 Actualizar</button>
+        </div>
+        <div class="chart-container">
+          <canvas id="mainChart"></canvas>
+          <div id="signalIndicator" class="signal-indicator signal-neutral">
+            ESPERANDO SEÑAL
+          </div>
+        </div>
+        <div class="chart-legend">
+          <div class="legend-item"><div class="legend-color" style="background: #58a6ff;"></div> Precio</div>
+          <div class="legend-item"><div class="legend-color" style="background: #f39c12;"></div> EMA 20</div>
+          <div class="legend-item"><div class="legend-color" style="background: #e74c3c;"></div> EMA 50</div>
+          <div class="legend-item"><div class="legend-color" style="background: #9b59b6; opacity: 0.3;"></div> Bollinger</div>
+        </div>
+      </div>
+
+      <!-- BOTONES DE OPERACIÓN MANUAL -->
+      <div class="card">
+        <h3>🎯 Operación Manual</h3>
+        <div class="form-group">
+          <label>Duración</label>
+          <select id="manualDuration">
+            <option value="1">1 tick</option>
+            <option value="5" selected>5 ticks</option>
+            <option value="10">10 ticks</option>
+            <option value="60">1 minuto</option>
+            <option value="300">5 minutos</option>
+          </select>
         </div>
         <div class="form-group">
-          <label>Cuenta</label>
-          <select id="accountSelect"><option value="">Selecciona...</option></select>
+          <label>Unidad</label>
+          <select id="manualDurationUnit">
+            <option value="t" selected>Ticks</option>
+            <option value="m">Minutos</option>
+          </select>
         </div>
-        <button class="btn btn-primary" onclick="connectToAccount()">Conectar</button>
+        <div class="form-group">
+          <label>Stake ($)</label>
+          <input type="number" id="manualStake" value="0.35" min="0.35" step="0.01">
+        </div>
+        <div class="trade-buttons">
+          <button class="btn btn-call" onclick="executeManualTrade('CALL')">▲ CALL (Sube)</button>
+          <button class="btn btn-put" onclick="executeManualTrade('PUT')">▼ PUT (Baja)</button>
+        </div>
+        <div class="trade-info">
+          <span id="currentContract">Sin contrato activo</span>
+          <button class="btn btn-close" onclick="closeCurrentContract()" style="margin-left: 10px;" disabled id="btnClose">Cerrar</button>
+        </div>
       </div>
 
+      <!-- CONFIGURACIÓN -->
       <div class="card">
-        <h3>⚙️ Configuración</h3>
+        <h3>⚙️ Configuración del Bot</h3>
         <div class="form-group">
           <label>Estrategia</label>
           <select id="strategy">
@@ -199,26 +160,8 @@
           </select>
         </div>
         <div class="form-group">
-          <label>Activo</label>
-          <select id="symbol">
-            <option value="R_10">Volatility 10</option>
-            <option value="R_25">Volatility 25</option>
-            <option value="R_50">Volatility 50</option>
-            <option value="R_75" selected>Volatility 75</option>
-            <option value="R_100">Volatility 100</option>
-          </select>
-        </div>
-        <div class="form-group">
-          <label>Granularidad</label>
-          <select id="granularity">
-            <option value="60">1 minuto</option>
-            <option value="300" selected>5 minutos</option>
-            <option value="900">15 minutos</option>
-          </select>
-        </div>
-        <div class="form-group">
           <label>Umbral</label>
-          <input type="number" id="threshold" value="75" min="30" max="90" step="5">
+          <input type="number" id="threshold" value="60" min="30" max="90" step="5">
         </div>
         <div class="form-group">
           <label>Modo</label>
@@ -227,52 +170,42 @@
             <option value="live">Real</option>
           </select>
         </div>
-        <div class="form-group">
-          <label>Stake ($)</label>
-          <input type="number" id="stake" value="0.35" min="0.35" step="0.01">
-        </div>
         <button class="btn btn-primary" onclick="updateConfig()">💾 Guardar</button>
-      </div>
-
-      <div class="card">
-        <h3>🤖 Control</h3>
-        <button id="btnStart" class="btn btn-primary" onclick="startBot()" disabled>▶ INICIAR</button>
-        <button id="btnStop" class="btn btn-danger" onclick="stopBot()" disabled>🛑 DETENER</button>
+        <button class="btn btn-primary" onclick="startBot()" id="btnStart" disabled>▶ Iniciar Bot</button>
+        <button class="btn btn-danger" onclick="stopBot()" id="btnStop" disabled>🛑 Detener</button>
       </div>
     </div>
 
     <div>
+      <!-- ESTADO DEL BOT -->
       <div class="card">
-        <h3>📊 Estadísticas</h3>
+        <h3>🔍 Estado</h3>
         <div class="stats-grid">
+          <div class="stat-item"><div class="stat-label">Estado</div><div class="stat-value" id="botStatus">Desconectado</div></div>
+          <div class="stat-item"><div class="stat-label">Cuenta</div><div class="stat-value" id="accountId">---</div></div>
           <div class="stat-item"><div class="stat-label">Saldo</div><div class="stat-value" id="balance">---</div></div>
+          <div class="stat-item"><div class="stat-label">Análisis</div><div class="stat-value" id="analysisCount">0</div></div>
           <div class="stat-item"><div class="stat-label">Trades</div><div class="stat-value" id="tradesToday">0</div></div>
-          <div class="stat-item"><div class="stat-label">Ganadas</div><div class="stat-value" id="wins">0</div></div>
-          <div class="stat-item"><div class="stat-label">Perdidas</div><div class="stat-value red" id="losses">0</div></div>
-          <div class="stat-item"><div class="stat-label">Racha</div><div class="stat-value red" id="lossStreak">0</div></div>
-          <div class="stat-item"><div class="stat-label">Stake</div><div class="stat-value" id="currentStake">0.35</div></div>
+          <div class="stat-item"><div class="stat-label">Win Rate</div><div class="stat-value" id="winRate">0%</div></div>
         </div>
       </div>
 
-      <!-- ✅ INDICADORES DETALLADOS -->
+      <!-- INDICADORES EN VIVO -->
       <div class="card">
-        <h3>📈 Indicadores en Vivo</h3>
-        <div class="indicators-grid">
-          <div class="indicator-item"><div class="indicator-label">EMA 20</div><div class="indicator-val" id="indEMA20">---</div></div>
-          <div class="indicator-item"><div class="indicator-label">EMA 50</div><div class="indicator-val" id="indEMA50">---</div></div>
-          <div class="indicator-item"><div class="indicator-label">RSI</div><div class="indicator-val" id="indRSI">---</div></div>
-          <div class="indicator-item"><div class="indicator-label">BB Sup</div><div class="indicator-val" id="indBBUp">---</div></div>
-          <div class="indicator-item"><div class="indicator-label">BB Inf</div><div class="indicator-val" id="indBBDown">---</div></div>
-          <div class="indicator-item"><div class="indicator-label">Máx 20</div><div class="indicator-val" id="indHigh">---</div></div>
-          <div class="indicator-item"><div class="indicator-label">Mín 20</div><div class="indicator-val" id="indLow">---</div></div>
-          <div class="indicator-item"><div class="indicator-label">Score</div><div class="indicator-val" id="indScore">0</div></div>
-          <div class="indicator-item"><div class="indicator-label">Señal</div><div class="indicator-val" id="indSignal">---</div></div>
+        <h3>📊 Indicadores</h3>
+        <div class="stats-grid">
+          <div class="stat-item"><div class="stat-label">EMA 20</div><div class="stat-value" id="indEMA20">---</div></div>
+          <div class="stat-item"><div class="stat-label">EMA 50</div><div class="stat-value" id="indEMA50">---</div></div>
+          <div class="stat-item"><div class="stat-label">RSI</div><div class="stat-value" id="indRSI">---</div></div>
+          <div class="stat-item"><div class="stat-label">BB Sup</div><div class="stat-value" id="indBBUp">---</div></div>
+          <div class="stat-item"><div class="stat-label">BB Inf</div><div class="stat-value" id="indBBDown">---</div></div>
+          <div class="stat-item"><div class="stat-label">Score</div><div class="stat-value" id="indScore">0</div></div>
         </div>
       </div>
 
-      <!-- ✅ LOG DETALLADO EN TIEMPO REAL -->
+      <!-- LOG -->
       <div class="card">
-        <h3>📝 Log en Tiempo Real</h3>
+        <h3>📝 Log</h3>
         <div class="log-container" id="logContainer"></div>
       </div>
     </div>
@@ -282,12 +215,10 @@
 <script>
 const SERVER_URL = "wss://deriv-proxy-hwhi.onrender.com";
 let ws = null;
-let accounts = [];
-let lastHeartbeatTimestamp = null;
-let lastAnalysisTimestamp = null;
+let chart = null;
+let chartData = { labels: [], prices: [], ema20: [], ema50: [], bbUpper: [], bbLower: [] };
+let currentContractId = null;
 let lastPrice = 0;
-let prevPrice = 0;
-let analysisTimer = null;
 
 function log(msg, type = 'info') {
   const container = document.getElementById('logContainer');
@@ -296,306 +227,309 @@ function log(msg, type = 'info') {
   div.textContent = `[${new Date().toLocaleTimeString()}] ${msg}`;
   container.appendChild(div);
   container.scrollTop = container.scrollHeight;
-  while (container.children.length > 200) container.removeChild(container.firstChild);
+  while (container.children.length > 100) container.removeChild(container.firstChild);
 }
 
+// Inicializar gráfico
+function initChart() {
+  const ctx = document.getElementById('mainChart').getContext('2d');
+  chart = new Chart(ctx, {
+    type: 'line',
+    data: {
+      labels: [],
+      datasets: [
+        {
+          label: 'Precio',
+          data: [],
+          borderColor: '#58a6ff',
+          backgroundColor: 'rgba(88, 166, 255, 0.1)',
+          borderWidth: 2,
+          fill: false,
+          tension: 0.1,
+          pointRadius: 0
+        },
+        {
+          label: 'EMA 20',
+          data: [],
+          borderColor: '#f39c12',
+          borderWidth: 1.5,
+          fill: false,
+          tension: 0.1,
+          pointRadius: 0
+        },
+        {
+          label: 'EMA 50',
+          data: [],
+          borderColor: '#e74c3c',
+          borderWidth: 1.5,
+          fill: false,
+          tension: 0.1,
+          pointRadius: 0
+        },
+        {
+          label: 'BB Superior',
+          data: [],
+          borderColor: '#9b59b6',
+          backgroundColor: 'rgba(155, 89, 182, 0.1)',
+          borderWidth: 1,
+          fill: '+1',
+          tension: 0.1,
+          pointRadius: 0
+        },
+        {
+          label: 'BB Inferior',
+          data: [],
+          borderColor: '#9b59b6',
+          borderWidth: 1,
+          fill: false,
+          tension: 0.1,
+          pointRadius: 0
+        }
+      ]
+    },
+    options: {
+      responsive: true,
+      maintainAspectRatio: false,
+      animation: false,
+      plugins: {
+        legend: { display: false }
+      },
+      scales: {
+        x: {
+          grid: { color: '#30363d' },
+          ticks: { color: '#8b949e', maxTicksLimit: 10, font: { size: 10 } }
+        },
+        y: {
+          grid: { color: '#30363d' },
+          ticks: { color: '#8b949e' }
+        }
+      }
+    }
+  });
+}
+
+// Actualizar gráfico
+function updateChart(data) {
+  if (!chart || !data.candles || data.candles.length === 0) return;
+  
+  const labels = data.candles.map(c => new Date(c.time * 1000).toLocaleTimeString('es-ES', { hour: '2-digit', minute: '2-digit' }));
+  const prices = data.candles.map(c => c.close);
+  
+  chart.data.labels = labels;
+  chart.data.datasets[0].data = prices;
+  chart.data.datasets[1].data = data.ema20 || [];
+  chart.data.datasets[2].data = data.ema50 || [];
+  chart.data.datasets[3].data = data.bbUpper || [];
+  chart.data.datasets[4].data = data.bbLower || [];
+  
+  chart.update('none');
+  
+  // Actualizar precio en vivo
+  if (data.lastPrice) {
+    document.getElementById('livePrice').textContent = data.lastPrice.toFixed(4);
+    document.getElementById('symbolLabel').textContent = document.getElementById('chartSymbol').value;
+  }
+}
+
+// Conectar al servidor
 function connect() {
   if (ws && ws.readyState === WebSocket.OPEN) return;
-  log("Conectando al servidor...", 'info');
+  
+  log("Conectando...", 'info');
   ws = new WebSocket(SERVER_URL);
 
   ws.onopen = () => {
-    log("✅ Conectado al servidor", 'success');
-    document.getElementById('statusBadge').textContent = 'Conectado';
-    document.getElementById('statusBadge').className = 'status-badge status-connected';
-    updateBotStatusPanel();
+    log("✅ Conectado", 'success');
+    document.getElementById('btnStart').disabled = false;
   };
 
   ws.onmessage = (e) => {
-    try { handleServerMessage(JSON.parse(e.data)); } 
-    catch (err) { log(`Error: ${err.message}`, 'error'); }
+    try {
+      const data = JSON.parse(e.data);
+      handleServerMessage(data);
+    } catch (err) {
+      log(`Error: ${err.message}`, 'error');
+    }
   };
 
   ws.onclose = () => {
     log("🔌 Desconectado", 'error');
-    document.getElementById('statusBadge').textContent = 'Desconectado';
-    document.getElementById('statusBadge').className = 'status-badge status-disconnected';
-    updateBotStatusPanel();
     setTimeout(connect, 3000);
   };
-
-  ws.onerror = () => log("❌ Error de conexión", 'error');
 }
 
 function handleServerMessage(data) {
-  if (data.type === 'ACCOUNTS_LIST') {
-    accounts = data.accounts;
-    const select = document.getElementById('accountSelect');
-    select.innerHTML = '<option value="">Selecciona...</option>';
-    accounts.forEach(acc => {
-      const option = document.createElement('option');
-      option.value = acc.id;
-      option.textContent = `${acc.type.toUpperCase()} - $${acc.balance} ${acc.currency} (${acc.id})`;
-      select.appendChild(option);
-    });
-    log(`📋 ${accounts.length} cuentas disponibles`, 'info');
+  // Datos de gráfico
+  if (data.type === 'CHART_DATA') {
+    updateChart(data.data);
   }
-
-  if (data.type === 'CONNECTED') {
-    log(`✅ Conectado a cuenta: ${data.account_id}`, 'success');
-    document.getElementById('btnStart').disabled = false;
-    document.getElementById('activeAccount').textContent = data.account_id;
-    updateBotStatusPanel();
-  }
-
-  if (data.type === 'BALANCE_UPDATE') {
-    document.getElementById('balance').textContent = data.balance.toFixed(2);
-  }
-
-  // ✅ TICK EN TIEMPO REAL - Actualiza precio cada tick
-  if (data.type === 'TICK') {
-    prevPrice = lastPrice;
-    lastPrice = data.price;
-    updatePriceTicker();
-    document.getElementById('tickCount').textContent = data.tickCount;
-    document.getElementById('candlesCount').textContent = data.candlesCount;
-    
-    // Log de tick cada 10 ticks para no saturar
-    if (data.tickCount % 10 === 0) {
-      log(`💹 Tick #${data.tickCount} | Precio: ${data.price.toFixed(4)}`, 'tick');
-    }
-  }
-
-  // ✅ ANÁLISIS DETALLADO
+  
+  // Análisis con indicadores
   if (data.type === 'ANALYSIS') {
     document.getElementById('analysisCount').textContent = data.analysisCount;
-    lastAnalysisTimestamp = data.timestamp;
-    
-    // Actualizar indicadores visuales
-    if (data.details) {
-      const d = data.details;
-      document.getElementById('indEMA20').textContent = d.ema20 ? d.ema20.toFixed(2) : '---';
-      document.getElementById('indEMA50').textContent = d.ema50 ? d.ema50.toFixed(2) : '---';
-      document.getElementById('indRSI').textContent = d.rsi ? d.rsi.toFixed(1) : '---';
-      document.getElementById('indBBUp').textContent = d.bbUpper ? d.bbUpper.toFixed(2) : '---';
-      document.getElementById('indBBDown').textContent = d.bbLower ? d.bbLower.toFixed(2) : '---';
-      document.getElementById('indHigh').textContent = d.highest20 ? d.highest20.toFixed(2) : '---';
-      document.getElementById('indLow').textContent = d.lowest20 ? d.lowest20.toFixed(2) : '---';
-    }
-    
     document.getElementById('indScore').textContent = data.score.toFixed(1);
-    document.getElementById('indSignal').textContent = data.direction || 'N/A';
     
-    // ✅ LOG DETALLADO de cada análisis
-    const emoji = data.score >= data.threshold ? '🎯' : data.score >= 40 ? '📊' : '⚪';
-    log(`${emoji} ANÁLISIS #${data.analysisCount} | Score: ${data.score.toFixed(1)}/${data.threshold} | ${data.direction || 'N/A'} | ${data.reason}`, 'analysis');
+    if (data.details) {
+      document.getElementById('indEMA20').textContent = data.details.ema20?.toFixed(2) || '---';
+      document.getElementById('indEMA50').textContent = data.details.ema50?.toFixed(2) || '---';
+      document.getElementById('indRSI').textContent = data.details.rsi?.toFixed(1) || '---';
+      document.getElementById('indBBUp').textContent = data.details.bbUpper?.toFixed(2) || '---';
+      document.getElementById('indBBDown').textContent = data.details.bbLower?.toFixed(2) || '---';
+    }
     
-    updateBotStatusPanel();
-  }
-
-  if (data.type === 'HEARTBEAT') {
-    lastHeartbeatTimestamp = data.timestamp;
-    if (data.lastPrice) {
-      prevPrice = lastPrice;
-      lastPrice = data.lastPrice;
-      updatePriceTicker();
+    // Actualizar indicador de señal
+    const signalEl = document.getElementById('signalIndicator');
+    if (data.score >= data.threshold && data.direction) {
+      signalEl.textContent = `🎯 ${data.direction} - Score: ${data.score.toFixed(1)}`;
+      signalEl.className = `signal-indicator signal-${data.direction.toLowerCase()}`;
+    } else {
+      signalEl.textContent = `ESPERANDO - Score: ${data.score.toFixed(1)}`;
+      signalEl.className = 'signal-indicator signal-neutral';
     }
-    if (data.config) {
-      document.getElementById('activeStrategy').textContent = data.config.strategy;
-      document.getElementById('activeThreshold').textContent = data.config.threshold;
-      document.getElementById('symbolLabel').textContent = data.config.symbol;
-    }
-    updateBotStatusPanel();
   }
-
-  if (data.type === 'CANDLES_UPDATE') {
-    document.getElementById('candlesCount').textContent = data.count;
-    if (data.lastPrice) {
-      lastPrice = data.lastPrice;
-      updatePriceTicker();
+  
+  // Estado del bot
+  if (data.type === 'STATE_UPDATE') {
+    const s = data.state;
+    document.getElementById('botStatus').textContent = s.botConfig.isRunning ? '🟢 Operando' : '🔴 Detenido';
+    document.getElementById('accountId').textContent = s.currentAccountId || '---';
+    if (s.riskManager) {
+      document.getElementById('balance').textContent = s.riskManager.balance?.toFixed(2) || '---';
+      document.getElementById('tradesToday').textContent = s.riskManager.tradesToday;
+      const winRate = s.riskManager.tradesToday > 0 ? ((s.riskManager.wins / s.riskManager.tradesToday) * 100).toFixed(0) : 0;
+      document.getElementById('winRate').textContent = winRate + '%';
     }
-    log(`📊 Velas: ${data.count} | Precio: ${data.lastPrice?.toFixed(4) || '---'}`, 'info');
   }
-
+  
+  // Contrato ejecutado
   if (data.type === 'TRADE_EXECUTED') {
-    log(`💼 OPERACIÓN EJECUTADA: ${data.contractId}`, 'trade');
+    currentContractId = data.contractId;
+    document.getElementById('currentContract').textContent = `Contrato: ${data.contractId}`;
+    document.getElementById('btnClose').disabled = false;
+    log(`💼 Contrato: ${data.contractId}`, 'trade');
   }
-
+  
+  // Resultado de trade
   if (data.type === 'TRADE_RESULT') {
-    const result = data.isWin ? 'GANADA' : 'PERDIDA';
-    log(`${data.isWin ? '✅' : '❌'} ${result}: $${data.profit.toFixed(2)}`, data.isWin ? 'success' : 'error');
-    document.getElementById('tradesToday').textContent = data.stats.tradesToday;
-    document.getElementById('wins').textContent = data.stats.wins;
-    document.getElementById('losses').textContent = data.stats.losses;
-    document.getElementById('lossStreak').textContent = data.stats.lossStreak;
-    document.getElementById('currentStake').textContent = data.stats.currentStake.toFixed(2);
-    if (data.stats.balance) document.getElementById('balance').textContent = data.stats.balance.toFixed(2);
-  }
-
-  if (data.type === 'SIMULATION_SIGNAL') {
-    log(`🎯 SEÑAL SIMULACIÓN: ${data.direction} | Score: ${data.score.toFixed(1)}`, 'signal');
-  }
-
-  if (data.type === 'SIGNAL_IGNORED') {
-    log(`⚠️ Señal ignorada: ${data.reason}`, 'info');
-  }
-
-  if (data.type === 'BOT_STARTED') {
-    log("🤖 BOT INICIADO - Analizando cada 5 segundos", 'success');
-    document.getElementById('btnStart').disabled = true;
-    document.getElementById('btnStop').disabled = false;
-    startPulse();
-    updateBotStatusPanel();
-  }
-
-  if (data.type === 'BOT_STOPPED') {
-    log("🛑 BOT DETENIDO", 'error');
-    document.getElementById('btnStart').disabled = false;
-    document.getElementById('btnStop').disabled = true;
-    stopPulse();
-    updateBotStatusPanel();
-  }
-
-  if (data.type === 'CONFIG_UPDATED') {
-    log("⚙️ Configuración actualizada", 'info');
-  }
-
-  if (data.type === 'PROPOSAL_ERROR' || data.type === 'BUY_ERROR' || data.type === 'ERROR') {
-    log(`❌ Error: ${data.message}`, 'error');
-  }
-}
-
-// ✅ ACTUALIZAR TICKER DE PRECIO
-function updatePriceTicker() {
-  const priceEl = document.getElementById('livePrice');
-  const changeEl = document.getElementById('priceChange');
-  
-  priceEl.textContent = lastPrice.toFixed(4);
-  
-  if (prevPrice > 0 && lastPrice !== prevPrice) {
-    if (lastPrice > prevPrice) {
-      priceEl.className = 'price-value up';
-      changeEl.innerHTML = `<span style="color: var(--green);">▲ +${(lastPrice - prevPrice).toFixed(4)}</span>`;
-    } else {
-      priceEl.className = 'price-value down';
-      changeEl.innerHTML = `<span style="color: var(--red);">▼ ${(lastPrice - prevPrice).toFixed(4)}</span>`;
+    if (data.contractId) {
+      currentContractId = null;
+      document.getElementById('currentContract').textContent = 'Sin contrato activo';
+      document.getElementById('btnClose').disabled = true;
     }
   }
-}
-
-// ✅ PULSO VISUAL
-let pulseInterval = null;
-function startPulse() {
-  document.getElementById('pulseDot').className = 'pulse-dot active';
-  document.getElementById('pulseText').className = 'pulse-text active';
-  document.getElementById('pulseText').textContent = '🟢 BOT ACTIVO - Analizando...';
   
-  if (pulseInterval) clearInterval(pulseInterval);
-  pulseInterval = setInterval(() => {
-    const dot = document.getElementById('pulseDot');
-    dot.style.transform = 'scale(1.3)';
-    setTimeout(() => dot.style.transform = 'scale(1)', 300);
-  }, 1000);
-}
-
-function stopPulse() {
-  document.getElementById('pulseDot').className = 'pulse-dot';
-  document.getElementById('pulseText').className = 'pulse-text inactive';
-  document.getElementById('pulseText').textContent = '🔴 BOT INACTIVO';
-  if (pulseInterval) { clearInterval(pulseInterval); pulseInterval = null; }
-}
-
-// ✅ ACTUALIZAR PANEL DE ESTADO
-function updateBotStatusPanel() {
-  const panel = document.getElementById('botStatusPanel');
-  const statusText = document.getElementById('botStatusText');
-  const timeSince = document.getElementById('timeSinceAnalysis');
-  
-  const isConnected = ws && ws.readyState === WebSocket.OPEN;
-  const hasAccount = document.getElementById('activeAccount').textContent !== '---';
-  const hasHeartbeat = lastHeartbeatTimestamp !== null;
-  
-  let status = 'Desconectado';
-  let statusClass = 'err';
-  let panelClass = 'inactive';
-  
-  if (isConnected && hasAccount && hasHeartbeat) {
-    const timeSinceHeartbeat = Date.now() - lastHeartbeatTimestamp;
-    if (timeSinceHeartbeat < 15000) {
-      status = '🟢 VIVO y Operando';
-      statusClass = 'ok';
-      panelClass = '';
-    } else {
-      status = '🟡 Conectado (sin heartbeat)';
-      statusClass = 'warn';
-    }
-  } else if (isConnected && hasAccount) {
-    status = '🟡 Conectado (esperando datos)';
-    statusClass = 'warn';
-  } else if (isConnected) {
-    status = '🟡 Conectado (sin cuenta)';
-    statusClass = 'warn';
-  }
-  
-  statusText.textContent = status;
-  statusText.className = `status-value ${statusClass}`;
-  panel.className = `bot-status-panel ${panelClass}`;
-  
-  if (lastAnalysisTimestamp) {
-    const seconds = Math.floor((Date.now() - lastAnalysisTimestamp) / 1000);
-    if (seconds < 60) {
-      timeSince.textContent = `${seconds}s atrás`;
-      timeSince.className = 'status-value ok';
-    } else {
-      timeSince.textContent = `${Math.floor(seconds/60)}m ${seconds%60}s atrás`;
-      timeSince.className = seconds < 300 ? 'status-value warn' : 'status-value err';
-    }
-  } else {
-    timeSince.textContent = 'Sin análisis aún';
-    timeSince.className = 'status-value';
+  // Log
+  if (data.type === 'LOG') {
+    log(data.message, data.level || 'info');
   }
 }
 
-// ✅ Timer para actualizar "tiempo desde último análisis" cada segundo
-setInterval(() => {
-  if (lastAnalysisTimestamp) {
-    const seconds = Math.floor((Date.now() - lastAnalysisTimestamp) / 1000);
-    const timeSince = document.getElementById('timeSinceAnalysis');
-    if (seconds < 60) {
-      timeSince.textContent = `${seconds}s atrás`;
-      timeSince.className = 'status-value ok';
-    } else {
-      timeSince.textContent = `${Math.floor(seconds/60)}m ${seconds%60}s atrás`;
-      timeSince.className = seconds < 300 ? 'status-value warn' : 'status-value err';
-    }
+// Cambiar símbolo
+function changeSymbol() {
+  const symbol = document.getElementById('chartSymbol').value;
+  const granularity = document.getElementById('chartGranularity').value;
+  log(`🔄 Cambiando a ${symbol} (${granularity}s)`, 'info');
+  
+  if (ws && ws.readyState === WebSocket.OPEN) {
+    ws.send(JSON.stringify({ 
+      type: 'UPDATE_CONFIG', 
+      config: { symbol, granularity: parseInt(granularity) }
+    }));
   }
-}, 1000);
-
-function connectToAccount() {
-  const accountId = document.getElementById('accountSelect').value;
-  if (!accountId) { log("⚠️ Selecciona una cuenta", 'error'); return; }
-  ws.send(JSON.stringify({ type: 'SELECT_ACCOUNT', account_id: accountId }));
 }
 
+// Actualizar gráfico manualmente
+function refreshChart() {
+  if (ws && ws.readyState === WebSocket.OPEN) {
+    ws.send(JSON.stringify({ type: 'REQUEST_CHART' }));
+    log('🔄 Gráfico actualizado', 'info');
+  }
+}
+
+// Operación manual
+function executeManualTrade(direction) {
+  const duration = parseInt(document.getElementById('manualDuration').value);
+  const durationUnit = document.getElementById('manualDurationUnit').value;
+  const stake = parseFloat(document.getElementById('manualStake').value);
+  
+  if (!currentAccountId) {
+    log('⚠️ No hay cuenta conectada', 'error');
+    return;
+  }
+  
+  log(`🎯 Operación manual: ${direction} | $${stake} | ${duration}${durationUnit}`, 'trade');
+  
+  if (ws && ws.readyState === WebSocket.OPEN) {
+    ws.send(JSON.stringify({
+      type: 'MANUAL_TRADE',
+      direction,
+      duration,
+      durationUnit,
+      stake
+    }));
+  }
+}
+
+// Cerrar contrato
+function closeCurrentContract() {
+  if (!currentContractId) {
+    log('⚠️ No hay contrato activo', 'error');
+    return;
+  }
+  
+  log(`🛑 Cerrando contrato: ${currentContractId}`, 'trade');
+  
+  if (ws && ws.readyState === WebSocket.OPEN) {
+    ws.send(JSON.stringify({
+      type: 'CLOSE_CONTRACT',
+      contractId: currentContractId
+    }));
+  }
+}
+
+// Actualizar configuración
 function updateConfig() {
   const config = {
     threshold: parseInt(document.getElementById('threshold').value),
     strategy: document.getElementById('strategy').value,
-    symbol: document.getElementById('symbol').value,
-    granularity: parseInt(document.getElementById('granularity').value),
-    mode: document.getElementById('mode').value,
-    stake: parseFloat(document.getElementById('stake').value)
+    mode: document.getElementById('mode').value
   };
-  ws.send(JSON.stringify({ type: 'UPDATE_CONFIG', config }));
-  log(`⚙️ Enviando configuración: ${JSON.stringify(config)}`, 'info');
+  
+  if (ws && ws.readyState === WebSocket.OPEN) {
+    ws.send(JSON.stringify({ type: 'UPDATE_CONFIG', config }));
+    log('⚙️ Configuración actualizada', 'info');
+  }
 }
 
-function startBot() { ws.send(JSON.stringify({ type: 'START_BOT' })); }
-function stopBot() { ws.send(JSON.stringify({ type: 'STOP_BOT' })); }
+function startBot() {
+  if (ws && ws.readyState === WebSocket.OPEN) {
+    ws.send(JSON.stringify({ type: 'START_BOT' }));
+    log('🤖 Bot iniciado', 'success');
+    document.getElementById('btnStart').disabled = true;
+    document.getElementById('btnStop').disabled = false;
+  }
+}
+
+function stopBot() {
+  if (ws && ws.readyState === WebSocket.OPEN) {
+    ws.send(JSON.stringify({ type: 'STOP_BOT' }));
+    log('🛑 Bot detenido', 'error');
+    document.getElementById('btnStart').disabled = false;
+    document.getElementById('btnStop').disabled = true;
+  }
+}
 
 window.onload = () => {
-  log("🚀 Panel iniciado con logs detallados", 'info');
+  log("🚀 Panel iniciado", 'info');
+  initChart();
   connect();
+  
+  // Solicitar gráfico inicial
+  setTimeout(() => {
+    if (ws && ws.readyState === WebSocket.OPEN) {
+      ws.send(JSON.stringify({ type: 'REQUEST_CHART' }));
+    }
+  }, 2000);
 };
 </script>
 </body>
