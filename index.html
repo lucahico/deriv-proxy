@@ -3,153 +3,105 @@
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
-<title>Deriv Pro Trader - Panel con Gráfico</title>
-<script src="https://cdn.jsdelivr.net/npm/chart.js"></script>
-<script src="https://cdn.jsdelivr.net/npm/chartjs-plugin-annotation"></script>
+<title>Deriv Pro Trader - Panel Gráfico</title>
+<script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.0/dist/chart.umd.min.js"></script>
 <style>
   :root { --bg: #0d1117; --card: #161b22; --border: #30363d; --text: #c9d1d9; --green: #2ea043; --red: #da3633; --blue: #58a6ff; --yellow: #d29922; --purple: #a371f7; }
   * { box-sizing: border-box; margin: 0; padding: 0; font-family: 'Segoe UI', system-ui, sans-serif; }
-  body { background: var(--bg); color: var(--text); padding: 15px; font-size: 13px; }
+  body { background: var(--bg); color: var(--text); padding: 10px; font-size: 12px; }
   .container { max-width: 1600px; margin: 0 auto; }
-  .grid { display: grid; grid-template-columns: 1fr 1fr; gap: 15px; }
-  .card { background: var(--card); border: 1px solid var(--border); border-radius: 8px; padding: 15px; margin-bottom: 15px; }
-  .card h3 { color: var(--blue); margin-bottom: 10px; font-size: 14px; border-bottom: 1px solid var(--border); padding-bottom: 5px; }
-  .form-group { margin-bottom: 10px; }
-  .form-group label { display: block; color: #8b949e; margin-bottom: 3px; font-size: 11px; }
-  select, input { width: 100%; background: var(--bg); color: var(--text); border: 1px solid var(--border); padding: 6px; border-radius: 4px; }
-  .btn { padding: 10px 15px; border: none; border-radius: 4px; cursor: pointer; font-weight: bold; margin: 5px; }
+  .header { background: var(--card); border: 1px solid var(--border); border-radius: 8px; padding: 15px; margin-bottom: 15px; display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 10px; }
+  .live-price { text-align: center; flex: 1; }
+  .live-price .price { font-size: 32px; font-weight: bold; color: var(--green); font-family: 'Courier New', monospace; }
+  .live-price .price.down { color: var(--red); }
+  .live-price .label { font-size: 10px; color: #8b949e; }
+  .status-indicator { display: inline-block; width: 12px; height: 12px; border-radius: 50%; background: var(--red); margin-right: 8px; }
+  .status-indicator.active { background: var(--green); animation: pulse 1s infinite; }
+  @keyframes pulse { 0%,100% { box-shadow: 0 0 0 0 rgba(46,160,67,0.7); } 50% { box-shadow: 0 0 0 8px rgba(46,160,67,0); } }
+  .grid { display: grid; grid-template-columns: 300px 1fr 300px; gap: 15px; }
+  @media (max-width: 1200px) { .grid { grid-template-columns: 1fr; } }
+  .card { background: var(--card); border: 1px solid var(--border); border-radius: 8px; padding: 12px; margin-bottom: 12px; }
+  .card h3 { color: var(--blue); margin-bottom: 8px; font-size: 13px; border-bottom: 1px solid var(--border); padding-bottom: 4px; }
+  .form-group { margin-bottom: 8px; }
+  .form-group label { display: block; color: #8b949e; margin-bottom: 2px; font-size: 10px; }
+  select, input { width: 100%; background: var(--bg); color: var(--text); border: 1px solid var(--border); padding: 5px; border-radius: 4px; font-size: 12px; }
+  .btn { width: 100%; padding: 8px; border: none; border-radius: 4px; cursor: pointer; font-weight: bold; margin-top: 4px; font-size: 12px; }
   .btn-primary { background: var(--green); color: white; }
   .btn-danger { background: var(--red); color: white; }
-  .btn-call { background: var(--green); color: white; font-size: 16px; padding: 15px 30px; }
-  .btn-put { background: var(--red); color: white; font-size: 16px; padding: 15px 30px; }
-  .btn-close { background: var(--yellow); color: black; }
+  .btn-call { background: #2ea043; color: white; font-size: 14px; padding: 12px; }
+  .btn-put { background: #da3633; color: white; font-size: 14px; padding: 12px; }
+  .btn-close { background: var(--yellow); color: #000; }
   .btn:disabled { background: var(--border); color: #8b949e; cursor: not-allowed; }
-  .status-badge { display: inline-block; padding: 4px 10px; border-radius: 10px; font-size: 11px; font-weight: bold; }
-  .status-connected { background: #1a4d2e; color: var(--green); }
-  .status-disconnected { background: #4d1a1a; color: var(--red); }
-  
-  /* GRÁFICO */
-  .chart-container { position: relative; height: 400px; width: 100%; background: #010409; border-radius: 8px; padding: 10px; }
-  .chart-controls { display: flex; gap: 10px; margin-bottom: 10px; flex-wrap: wrap; }
-  .chart-legend { display: flex; gap: 15px; font-size: 11px; margin-top: 10px; }
-  .legend-item { display: flex; align-items: center; gap: 5px; }
-  .legend-color { width: 20px; height: 3px; }
-  
-  /* BOTONES DE OPERACIÓN */
-  .trade-buttons { display: flex; gap: 10px; margin-top: 15px; justify-content: center; }
-  .trade-info { text-align: center; margin-top: 10px; font-size: 12px; color: #8b949e; }
-  
-  /* SEÑALES */
-  .signal-indicator { 
-    position: absolute; 
-    top: 20px; 
-    right: 20px; 
-    background: rgba(0,0,0,0.8); 
-    padding: 10px 15px; 
-    border-radius: 6px; 
-    font-size: 14px; 
-    font-weight: bold;
-    border: 2px solid var(--yellow);
-  }
-  .signal-call { color: var(--green); border-color: var(--green); }
-  .signal-put { color: var(--red); border-color: var(--red); }
-  .signal-neutral { color: #8b949e; border-color: #8b949e; }
-  
-  .log-container { height: 200px; overflow-y: auto; background: #010409; padding: 10px; border-radius: 4px; font-family: monospace; font-size: 11px; }
-  .log-entry { margin-bottom: 2px; padding: 2px 5px; border-left: 2px solid var(--border); }
+  .log-container { height: 200px; overflow-y: auto; background: #010409; padding: 8px; border-radius: 4px; font-family: monospace; font-size: 10px; }
+  .log-entry { margin-bottom: 2px; padding: 2px 4px; border-left: 2px solid var(--border); }
   .log-info { border-color: var(--blue); color: var(--blue); }
-  .log-success { border-color: var(--green); color: var(--green); }
+  .log-success { border-color: var(--green); color: var(--green); font-weight: bold; }
   .log-error { border-color: var(--red); color: var(--red); }
   .log-trade { border-color: var(--yellow); color: var(--yellow); }
-  
-  .stats-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
-  .stat-item { background: var(--bg); padding: 8px; border-radius: 4px; }
-  .stat-label { font-size: 10px; color: #8b949e; }
-  .stat-value { font-size: 14px; font-weight: bold; color: var(--green); }
+  .log-analysis { border-color: var(--purple); color: #d4b3ff; }
+  .log-signal { border-color: var(--green); color: var(--green); background: rgba(46,160,67,0.1); font-weight: bold; }
+  .stats-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 6px; }
+  .stat-item { background: var(--bg); padding: 6px; border-radius: 4px; }
+  .stat-label { font-size: 9px; color: #8b949e; }
+  .stat-value { font-size: 13px; font-weight: bold; color: var(--green); }
   .stat-value.red { color: var(--red); }
+  .chart-wrapper { background: var(--bg); border-radius: 6px; padding: 8px; margin-bottom: 10px; }
+  .chart-container { position: relative; height: 400px; width: 100%; }
+  .rsi-container { position: relative; height: 120px; width: 100%; }
+  .manual-buttons { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; margin-bottom: 10px; }
+  .signals-list { max-height: 150px; overflow-y: auto; }
+  .signal-item { display: flex; justify-content: space-between; padding: 4px; border-bottom: 1px solid var(--border); font-size: 10px; }
+  .signal-call { color: var(--green); font-weight: bold; }
+  .signal-put { color: var(--red); font-weight: bold; }
+  .trades-list { max-height: 120px; overflow-y: auto; }
+  .trade-item { display: flex; justify-content: space-between; padding: 4px; border-bottom: 1px solid var(--border); font-size: 10px; }
+  .status-badge { display: inline-block; padding: 3px 8px; border-radius: 10px; font-size: 10px; font-weight: bold; }
+  .status-connected { background: #1a4d2e; color: var(--green); }
+  .status-disconnected { background: #4d1a1a; color: var(--red); }
+  .indicator-bar { display: flex; justify-content: space-between; padding: 3px 0; border-bottom: 1px solid var(--border); font-size: 10px; }
+  .indicator-name { color: #8b949e; }
+  .indicator-value { font-weight: bold; font-family: monospace; }
 </style>
 </head>
 <body>
 
 <div class="container">
-  <!-- TICKER DE PRECIO -->
-  <div style="background: linear-gradient(135deg, #1a4d2e 0%, #0d1117 100%); border: 2px solid var(--green); border-radius: 8px; padding: 15px; text-align: center; margin-bottom: 15px;">
-    <div style="font-size: 11px; color: #8b949e;">💹 PRECIO EN VIVO - <span id="symbolLabel">R_75</span></div>
-    <div id="livePrice" style="font-size: 36px; font-weight: bold; color: var(--green); font-family: 'Courier New', monospace;">0.0000</div>
-    <div id="priceChange" style="font-size: 12px; margin-top: 5px;">Esperando datos...</div>
+  <!-- HEADER CON PRECIO Y ESTADO -->
+  <div class="header">
+    <div>
+      <span id="statusIndicator" class="status-indicator"></span>
+      <strong id="botStatusText">BOT DETENIDO</strong>
+      <div style="font-size: 10px; color: #8b949e; margin-top: 3px;">
+        <span id="statusBadge" class="status-badge status-disconnected">Desconectado</span>
+        <span id="accountLabel" style="margin-left: 8px;">Sin cuenta</span>
+      </div>
+    </div>
+    <div class="live-price">
+      <div class="label">💹 <span id="symbolLabel">R_75</span></div>
+      <div class="price" id="livePrice">0.0000</div>
+      <div class="label" id="priceChange">Esperando...</div>
+    </div>
+    <div style="text-align: right;">
+      <div class="label" style="font-size: 10px; color: #8b949e;">Análisis: <b id="analysisCount">0</b></div>
+      <div class="label" style="font-size: 10px; color: #8b949e;">Velas: <b id="candlesCount">0</b></div>
+      <div class="label" style="font-size: 10px; color: #8b949e;">Último: <b id="lastAnalysis">---</b></div>
+    </div>
   </div>
 
   <div class="grid">
+    <!-- COLUMNA IZQUIERDA: Configuración -->
     <div>
-      <!-- GRÁFICO EN TIEMPO REAL -->
       <div class="card">
-        <h3>📈 Gráfico en Tiempo Real</h3>
-        <div class="chart-controls">
-          <select id="chartSymbol" onchange="changeSymbol()">
-            <option value="R_10">Volatility 10</option>
-            <option value="R_25">Volatility 25</option>
-            <option value="R_50">Volatility 50</option>
-            <option value="R_75" selected>Volatility 75</option>
-            <option value="R_100">Volatility 100</option>
-          </select>
-          <select id="chartGranularity" onchange="changeSymbol()">
-            <option value="60">1 minuto</option>
-            <option value="300" selected>5 minutos</option>
-            <option value="900">15 minutos</option>
-          </select>
-          <button class="btn btn-primary" onclick="refreshChart()">🔄 Actualizar</button>
+        <h3>🔌 Conexión</h3>
+        <div class="form-group">
+          <label>Cuenta</label>
+          <select id="accountSelect"><option value="">Selecciona...</option></select>
         </div>
-        <div class="chart-container">
-          <canvas id="mainChart"></canvas>
-          <div id="signalIndicator" class="signal-indicator signal-neutral">
-            ESPERANDO SEÑAL
-          </div>
-        </div>
-        <div class="chart-legend">
-          <div class="legend-item"><div class="legend-color" style="background: #58a6ff;"></div> Precio</div>
-          <div class="legend-item"><div class="legend-color" style="background: #f39c12;"></div> EMA 20</div>
-          <div class="legend-item"><div class="legend-color" style="background: #e74c3c;"></div> EMA 50</div>
-          <div class="legend-item"><div class="legend-color" style="background: #9b59b6; opacity: 0.3;"></div> Bollinger</div>
-        </div>
+        <button class="btn btn-primary" onclick="connectToAccount()">Conectar</button>
       </div>
 
-      <!-- BOTONES DE OPERACIÓN MANUAL -->
       <div class="card">
-        <h3>🎯 Operación Manual</h3>
-        <div class="form-group">
-          <label>Duración</label>
-          <select id="manualDuration">
-            <option value="1">1 tick</option>
-            <option value="5" selected>5 ticks</option>
-            <option value="10">10 ticks</option>
-            <option value="60">1 minuto</option>
-            <option value="300">5 minutos</option>
-          </select>
-        </div>
-        <div class="form-group">
-          <label>Unidad</label>
-          <select id="manualDurationUnit">
-            <option value="t" selected>Ticks</option>
-            <option value="m">Minutos</option>
-          </select>
-        </div>
-        <div class="form-group">
-          <label>Stake ($)</label>
-          <input type="number" id="manualStake" value="0.35" min="0.35" step="0.01">
-        </div>
-        <div class="trade-buttons">
-          <button class="btn btn-call" onclick="executeManualTrade('CALL')">▲ CALL (Sube)</button>
-          <button class="btn btn-put" onclick="executeManualTrade('PUT')">▼ PUT (Baja)</button>
-        </div>
-        <div class="trade-info">
-          <span id="currentContract">Sin contrato activo</span>
-          <button class="btn btn-close" onclick="closeCurrentContract()" style="margin-left: 10px;" disabled id="btnClose">Cerrar</button>
-        </div>
-      </div>
-
-      <!-- CONFIGURACIÓN -->
-      <div class="card">
-        <h3>⚙️ Configuración del Bot</h3>
+        <h3>⚙️ Configuración</h3>
         <div class="form-group">
           <label>Estrategia</label>
           <select id="strategy">
@@ -157,6 +109,24 @@
             <option value="B">B - Reversión</option>
             <option value="C">C - Breakout</option>
             <option value="AI" selected>🤖 Ensemble IA</option>
+          </select>
+        </div>
+        <div class="form-group">
+          <label>Activo</label>
+          <select id="symbol">
+            <option value="R_10">Volatility 10</option>
+            <option value="R_25">Volatility 25</option>
+            <option value="R_50">Volatility 50</option>
+            <option value="R_75" selected>Volatility 75</option>
+            <option value="R_100">Volatility 100</option>
+          </select>
+        </div>
+        <div class="form-group">
+          <label>Granularidad</label>
+          <select id="granularity">
+            <option value="60">1 minuto</option>
+            <option value="300">5 minutos</option>
+            <option value="900">15 minutos</option>
           </select>
         </div>
         <div class="form-group">
@@ -170,42 +140,91 @@
             <option value="live">Real</option>
           </select>
         </div>
+        <div class="form-group">
+          <label>Stake ($)</label>
+          <input type="number" id="stake" value="0.35" min="0.35" step="0.01">
+        </div>
         <button class="btn btn-primary" onclick="updateConfig()">💾 Guardar</button>
-        <button class="btn btn-primary" onclick="startBot()" id="btnStart" disabled>▶ Iniciar Bot</button>
-        <button class="btn btn-danger" onclick="stopBot()" id="btnStop" disabled>🛑 Detener</button>
+      </div>
+
+      <div class="card">
+        <h3>🤖 Control Bot</h3>
+        <button id="btnStart" class="btn btn-primary" onclick="startBot()" disabled>▶ INICIAR</button>
+        <button id="btnStop" class="btn btn-danger" onclick="stopBot()" disabled>🛑 DETENER</button>
+      </div>
+
+      <div class="card">
+        <h3>📊 Estadísticas</h3>
+        <div class="stats-grid">
+          <div class="stat-item"><div class="stat-label">Saldo</div><div class="stat-value" id="balance">---</div></div>
+          <div class="stat-item"><div class="stat-label">Trades</div><div class="stat-value" id="tradesToday">0</div></div>
+          <div class="stat-item"><div class="stat-label">Ganadas</div><div class="stat-value" id="wins">0</div></div>
+          <div class="stat-item"><div class="stat-label">Perdidas</div><div class="stat-value red" id="losses">0</div></div>
+          <div class="stat-item"><div class="stat-label">Racha</div><div class="stat-value red" id="lossStreak">0</div></div>
+          <div class="stat-item"><div class="stat-label">Stake</div><div class="stat-value" id="currentStake">0.35</div></div>
+        </div>
       </div>
     </div>
 
+    <!-- COLUMNA CENTRAL: Gráficos -->
     <div>
-      <!-- ESTADO DEL BOT -->
       <div class="card">
-        <h3>🔍 Estado</h3>
-        <div class="stats-grid">
-          <div class="stat-item"><div class="stat-label">Estado</div><div class="stat-value" id="botStatus">Desconectado</div></div>
-          <div class="stat-item"><div class="stat-label">Cuenta</div><div class="stat-value" id="accountId">---</div></div>
-          <div class="stat-item"><div class="stat-label">Saldo</div><div class="stat-value" id="balance">---</div></div>
-          <div class="stat-item"><div class="stat-label">Análisis</div><div class="stat-value" id="analysisCount">0</div></div>
-          <div class="stat-item"><div class="stat-label">Trades</div><div class="stat-value" id="tradesToday">0</div></div>
-          <div class="stat-item"><div class="stat-label">Win Rate</div><div class="stat-value" id="winRate">0%</div></div>
+        <h3>📈 Gráfico en Tiempo Real - <span id="chartSymbol">R_75</span></h3>
+        
+        <!-- Botones de compra manual -->
+        <div class="manual-buttons">
+          <button class="btn btn-call" onclick="manualBuy('CALL')">▲ CALL (SUBE)</button>
+          <button class="btn btn-put" onclick="manualBuy('PUT')">▼ PUT (BAJA)</button>
+        </div>
+        <button class="btn btn-close" onclick="closeAllTrades()" style="margin-bottom: 10px;">🔒 CERRAR TODAS LAS OPERACIONES</button>
+
+        <!-- Gráfico principal -->
+        <div class="chart-wrapper">
+          <div class="chart-container"><canvas id="mainChart"></canvas></div>
+        </div>
+        
+        <!-- Gráfico RSI -->
+        <div class="chart-wrapper">
+          <div style="font-size: 10px; color: #8b949e; margin-bottom: 5px;">📊 RSI (14) - Sobrecompra >70 | Sobreventa <30</div>
+          <div class="rsi-container"><canvas id="rsiChart"></canvas></div>
+        </div>
+
+        <!-- Operaciones abiertas -->
+        <div class="card" style="margin-top: 10px;">
+          <h3>💼 Operaciones Abiertas (<span id="openTradesCount">0</span>)</h3>
+          <div class="trades-list" id="openTradesList">
+            <div style="color: #8b949e; text-align: center; padding: 5px;">Sin operaciones abiertas</div>
+          </div>
+        </div>
+
+        <!-- Historial de señales -->
+        <div class="card" style="margin-top: 10px;">
+          <h3>🎯 Últimas Señales (<span id="signalsCount">0</span>)</h3>
+          <div class="signals-list" id="signalsList">
+            <div style="color: #8b949e; text-align: center; padding: 5px;">Sin señales aún</div>
+          </div>
         </div>
       </div>
+    </div>
 
-      <!-- INDICADORES EN VIVO -->
+    <!-- COLUMNA DERECHA: Indicadores y Log -->
+    <div>
       <div class="card">
         <h3>📊 Indicadores</h3>
-        <div class="stats-grid">
-          <div class="stat-item"><div class="stat-label">EMA 20</div><div class="stat-value" id="indEMA20">---</div></div>
-          <div class="stat-item"><div class="stat-label">EMA 50</div><div class="stat-value" id="indEMA50">---</div></div>
-          <div class="stat-item"><div class="stat-label">RSI</div><div class="stat-value" id="indRSI">---</div></div>
-          <div class="stat-item"><div class="stat-label">BB Sup</div><div class="stat-value" id="indBBUp">---</div></div>
-          <div class="stat-item"><div class="stat-label">BB Inf</div><div class="stat-value" id="indBBDown">---</div></div>
-          <div class="stat-item"><div class="stat-label">Score</div><div class="stat-value" id="indScore">0</div></div>
-        </div>
+        <div class="indicator-bar"><span class="indicator-name">EMA 20</span><span class="indicator-value" id="indEMA20">---</span></div>
+        <div class="indicator-bar"><span class="indicator-name">EMA 50</span><span class="indicator-value" id="indEMA50">---</span></div>
+        <div class="indicator-bar"><span class="indicator-name">RSI 14</span><span class="indicator-value" id="indRSI">---</span></div>
+        <div class="indicator-bar"><span class="indicator-name">BB Superior</span><span class="indicator-value" id="indBBUp">---</span></div>
+        <div class="indicator-bar"><span class="indicator-name">BB Media</span><span class="indicator-value" id="indBBMid">---</span></div>
+        <div class="indicator-bar"><span class="indicator-name">BB Inferior</span><span class="indicator-value" id="indBBDown">---</span></div>
+        <div class="indicator-bar"><span class="indicator-name">Máx 20</span><span class="indicator-value" id="indHigh">---</span></div>
+        <div class="indicator-bar"><span class="indicator-name">Mín 20</span><span class="indicator-value" id="indLow">---</span></div>
+        <div class="indicator-bar"><span class="indicator-name">Score</span><span class="indicator-value" id="indScore" style="color: var(--yellow);">0</span></div>
+        <div class="indicator-bar"><span class="indicator-name">Señal</span><span class="indicator-value" id="indSignal">---</span></div>
       </div>
 
-      <!-- LOG -->
       <div class="card">
-        <h3>📝 Log</h3>
+        <h3>📝 Log en Tiempo Real</h3>
         <div class="log-container" id="logContainer"></div>
       </div>
     </div>
@@ -215,11 +234,468 @@
 <script>
 const SERVER_URL = "wss://deriv-proxy-hwhi.onrender.com";
 let ws = null;
-let chart = null;
-let chartData = { labels: [], prices: [], ema20: [], ema50: [], bbUpper: [], bbLower: [] };
-let currentContractId = null;
+let accounts = [];
 let lastPrice = 0;
+let prevPrice = 0;
+let mainChart = null;
+let rsiChart = null;
+let chartData = { labels: [], candles: [], ema20: [], ema50: [], bbUpper: [], bbLower: [], bbMid: [], rsi: [], signals: [] };
 
+// ==========================================
+// PLUGIN CUSTOM: DIBUJO DE CANDELERO
+// ==========================================
+const candlestickPlugin = {
+  id: 'candlestick',
+  afterDatasetsDraw(chart) {
+    const ctx = chart.ctx;
+    const xScale = chart.scales.x;
+    const yScale = chart.scales.y;
+    const candleData = chart.data.datasets.find(d => d.label === 'Candles');
+    if (!candleData || !candleData.candleData) return;
+    
+    const candles = candleData.candleData;
+    const width = (xScale.getPixelForValue(1) - xScale.getPixelForValue(0)) * 0.7;
+    
+    candles.forEach((candle, i) => {
+      const x = xScale.getPixelForValue(i);
+      const openY = yScale.getPixelForValue(candle.open);
+      const closeY = yScale.getPixelForValue(candle.close);
+      const highY = yScale.getPixelForValue(candle.high);
+      const lowY = yScale.getPixelForValue(candle.low);
+      
+      const isUp = candle.close >= candle.open;
+      const color = isUp ? '#2ea043' : '#da3633';
+      
+      // Mecha
+      ctx.beginPath();
+      ctx.strokeStyle = color;
+      ctx.lineWidth = 1;
+      ctx.moveTo(x, highY);
+      ctx.lineTo(x, lowY);
+      ctx.stroke();
+      
+      // Cuerpo
+      ctx.fillStyle = color;
+      const bodyTop = Math.min(openY, closeY);
+      const bodyHeight = Math.max(Math.abs(closeY - openY), 1);
+      ctx.fillRect(x - width/2, bodyTop, width, bodyHeight);
+    });
+  }
+};
+
+// ==========================================
+// PLUGIN CUSTOM: DIBUJO DE SEÑALES
+// ==========================================
+const signalMarkerPlugin = {
+  id: 'signalMarkers',
+  afterDatasetsDraw(chart) {
+    const ctx = chart.ctx;
+    const xScale = chart.scales.x;
+    const yScale = chart.scales.y;
+    const signals = chart.data.signals || [];
+    
+    signals.forEach(signal => {
+      const idx = chart.data.labels.findIndex(l => l === signal.time);
+      if (idx === -1) return;
+      
+      const x = xScale.getPixelForValue(idx);
+      const y = yScale.getPixelForValue(signal.price);
+      const isCall = signal.direction === 'CALL';
+      const isManual = signal.type === 'manual';
+      
+      // Color según status
+      let color = isCall ? '#2ea043' : '#da3633';
+      if (signal.status === 'ignored') color = '#8b949e';
+      if (signal.status === 'lost') color = '#da3633';
+      if (signal.status === 'won') color = '#2ea043';
+      if (isManual) color = '#d29922';
+      
+      // Dibujar triángulo
+      ctx.beginPath();
+      ctx.fillStyle = color;
+      ctx.strokeStyle = '#fff';
+      ctx.lineWidth = 1.5;
+      
+      const size = 10;
+      if (isCall) {
+        // Triángulo arriba (CALL)
+        ctx.moveTo(x, y - size);
+        ctx.lineTo(x - size, y - size * 2);
+        ctx.lineTo(x + size, y - size * 2);
+      } else {
+        // Triángulo abajo (PUT)
+        ctx.moveTo(x, y + size);
+        ctx.lineTo(x - size, y + size * 2);
+        ctx.lineTo(x + size, y + size * 2);
+      }
+      ctx.closePath();
+      ctx.fill();
+      ctx.stroke();
+      
+      // Texto del score
+      ctx.fillStyle = color;
+      ctx.font = 'bold 10px monospace';
+      ctx.textAlign = 'center';
+      const textY = isCall ? y - size * 2 - 5 : y + size * 2 + 12;
+      ctx.fillText(`${signal.score.toFixed(0)}`, x, textY);
+    });
+  }
+};
+
+// ==========================================
+// INICIALIZACIÓN DE GRÁFICOS
+// ==========================================
+function initCharts() {
+  Chart.register(candlestickPlugin, signalMarkerPlugin);
+  
+  const mainCtx = document.getElementById('mainChart').getContext('2d');
+  mainChart = new Chart(mainCtx, {
+    type: 'line',
+    data: {
+      labels: [],
+      datasets: [
+        { label: 'Candles', data: [], borderColor: 'transparent', backgroundColor: 'transparent', pointRadius: 0, candleData: [] },
+        { label: 'EMA 20', data: [], borderColor: '#58a6ff', borderWidth: 1.5, pointRadius: 0, tension: 0.3 },
+        { label: 'EMA 50', data: [], borderColor: '#d29922', borderWidth: 1.5, pointRadius: 0, tension: 0.3 },
+        { label: 'BB Superior', data: [], borderColor: 'rgba(163,113,247,0.5)', borderWidth: 1, pointRadius: 0, borderDash: [3,3], fill: '+1', backgroundColor: 'rgba(163,113,247,0.08)' },
+        { label: 'BB Media', data: [], borderColor: 'rgba(163,113,247,0.3)', borderWidth: 1, pointRadius: 0, borderDash: [2,2] },
+        { label: 'BB Inferior', data: [], borderColor: 'rgba(163,113,247,0.5)', borderWidth: 1, pointRadius: 0, borderDash: [3,3] }
+      ],
+      signals: []
+    },
+    options: {
+      responsive: true, maintainAspectRatio: false, animation: false,
+      plugins: {
+        legend: { display: true, position: 'top', labels: { color: '#c9d1d9', font: { size: 10 }, boxWidth: 10 } },
+        tooltip: { mode: 'index', intersect: false, backgroundColor: '#161b22', borderColor: '#30363d', borderWidth: 1 }
+      },
+      scales: {
+        x: { grid: { color: '#30363d' }, ticks: { color: '#8b949e', maxTicksLimit: 10, font: { size: 9 } } },
+        y: { grid: { color: '#30363d' }, ticks: { color: '#8b949e', font: { size: 10 } } }
+      }
+    }
+  });
+
+  const rsiCtx = document.getElementById('rsiChart').getContext('2d');
+  rsiChart = new Chart(rsiCtx, {
+    type: 'line',
+    data: {
+      labels: [],
+      datasets: [
+        { label: 'RSI', data: [], borderColor: '#a371f7', borderWidth: 2, pointRadius: 0, fill: false },
+        { label: '70', data: [], borderColor: 'rgba(218,54,51,0.4)', borderWidth: 1, borderDash: [4,4], pointRadius: 0 },
+        { label: '30', data: [], borderColor: 'rgba(46,160,67,0.4)', borderWidth: 1, borderDash: [4,4], pointRadius: 0 }
+      ]
+    },
+    options: {
+      responsive: true, maintainAspectRatio: false, animation: false,
+      plugins: { legend: { display: false } },
+      scales: {
+        x: { display: false },
+        y: { min: 0, max: 100, grid: { color: '#30363d' }, ticks: { color: '#8b949e', font: { size: 9 }, stepSize: 20 } }
+      }
+    }
+  });
+}
+
+// ==========================================
+// ACTUALIZAR GRÁFICO CON DATOS
+// ==========================================
+function updateCharts(state) {
+  if (!state.candles || state.candles.length === 0) return;
+  
+  const candles = state.candles;
+  const indicators = state.lastIndicators;
+  const signals = state.signals || [];
+  
+  // Labels (tiempos formateados)
+  const labels = candles.map(c => new Date(c.time * 1000).toLocaleTimeString('es-ES', { hour: '2-digit', minute: '2-digit' }));
+  
+  // Candeleros (dataset dummy para el plugin)
+  const candleDataset = candles.map(c => c.close);
+  
+  // EMAs con offset
+  let ema20Data = [], ema50Data = [];
+  if (indicators) {
+    ema20Data = new Array(indicators.ema20Offset).fill(null).concat(indicators.ema20);
+    ema50Data = new Array(indicators.ema50Offset).fill(null).concat(indicators.ema50);
+  }
+  
+  // Bollinger con offset
+  let bbUpperData = [], bbLowerData = [], bbMidData = [];
+  if (indicators) {
+    bbUpperData = new Array(indicators.bbOffset).fill(null).concat(indicators.bbUpper);
+    bbLowerData = new Array(indicators.bbOffset).fill(null).concat(indicators.bbLower);
+    bbMidData = new Array(indicators.bbOffset).fill(null).concat(indicators.bbMid);
+  }
+  
+  // RSI con offset
+  let rsiData = [];
+  if (indicators) {
+    rsiData = new Array(indicators.rsiOffset).fill(null).concat(indicators.rsi);
+  }
+  
+  // Señales mapeadas a labels
+  const chartSignals = signals.map(s => ({
+    time: labels[candles.findIndex(c => c.time === s.time)] || null,
+    price: s.price,
+    direction: s.direction,
+    score: s.score,
+    status: s.status,
+    type: s.type
+  })).filter(s => s.time);
+  
+  // Actualizar gráfico principal
+  mainChart.data.labels = labels;
+  mainChart.data.datasets[0].data = candleDataset;
+  mainChart.data.datasets[0].candleData = candles;
+  mainChart.data.datasets[1].data = ema20Data;
+  mainChart.data.datasets[2].data = ema50Data;
+  mainChart.data.datasets[3].data = bbUpperData;
+  mainChart.data.datasets[4].data = bbMidData;
+  mainChart.data.datasets[5].data = bbLowerData;
+  mainChart.data.signals = chartSignals;
+  mainChart.update('none');
+  
+  // Actualizar gráfico RSI
+  rsiChart.data.labels = labels;
+  rsiChart.data.datasets[0].data = rsiData;
+  rsiChart.data.datasets[1].data = new Array(labels.length).fill(70);
+  rsiChart.data.datasets[2].data = new Array(labels.length).fill(30);
+  rsiChart.update('none');
+}
+
+// ==========================================
+// CONEXIÓN WEBSOCKET
+// ==========================================
+function connect() {
+  if (ws && ws.readyState === WebSocket.OPEN) return;
+  log("Conectando al servidor...", 'info');
+  ws = new WebSocket(SERVER_URL);
+
+  ws.onopen = () => {
+    log("✅ Conectado al servidor", 'success');
+    document.getElementById('statusBadge').textContent = 'Conectado';
+    document.getElementById('statusBadge').className = 'status-badge status-connected';
+  };
+
+  ws.onmessage = (e) => {
+    try { handleServerMessage(JSON.parse(e.data)); } 
+    catch (err) { log(`Error: ${err.message}`, 'error'); }
+  };
+
+  ws.onclose = () => {
+    log("🔌 Desconectado", 'error');
+    document.getElementById('statusBadge').textContent = 'Desconectado';
+    document.getElementById('statusBadge').className = 'status-badge status-disconnected';
+    setTimeout(connect, 3000);
+  };
+
+  ws.onerror = () => log("❌ Error conexión", 'error');
+}
+
+function handleServerMessage(data) {
+  if (data.type === 'STATE_UPDATE') {
+    const state = data.state;
+    
+    // Actualizar header
+    prevPrice = lastPrice;
+    lastPrice = state.lastPrice;
+    updatePriceTicker();
+    document.getElementById('analysisCount').textContent = state.analysisCount;
+    document.getElementById('candlesCount').textContent = state.candles.length;
+    document.getElementById('symbolLabel').textContent = state.botConfig.symbol;
+    document.getElementById('chartSymbol').textContent = state.botConfig.symbol;
+    
+    // Estado del bot
+    const indicator = document.getElementById('statusIndicator');
+    const statusText = document.getElementById('botStatusText');
+    if (state.botConfig.isRunning) {
+      indicator.className = 'status-indicator active';
+      statusText.textContent = '🟢 BOT OPERANDO';
+      statusText.style.color = 'var(--green)';
+    } else {
+      indicator.className = 'status-indicator';
+      statusText.textContent = '🔴 BOT DETENIDO';
+      statusText.style.color = 'var(--red)';
+    }
+    
+    // Cuenta
+    if (state.currentAccountId) {
+      document.getElementById('accountLabel').textContent = state.currentAccountId;
+      document.getElementById('btnStart').disabled = false;
+    }
+    
+    // Tiempo del último análisis
+    if (state.lastAnalysisTime) {
+      const secs = Math.floor((Date.now() - state.lastAnalysisTime) / 1000);
+      document.getElementById('lastAnalysis').textContent = secs < 60 ? `${secs}s` : `${Math.floor(secs/60)}m`;
+    }
+    
+    // Estadísticas
+    if (state.riskManager) {
+      document.getElementById('balance').textContent = state.riskManager.balance.toFixed(2);
+      document.getElementById('tradesToday').textContent = state.riskManager.tradesToday;
+      document.getElementById('wins').textContent = state.riskManager.wins;
+      document.getElementById('losses').textContent = state.riskManager.losses;
+      document.getElementById('lossStreak').textContent = state.riskManager.lossStreak;
+      document.getElementById('currentStake').textContent = state.riskManager.currentStake.toFixed(2);
+    }
+    
+    // Indicadores en panel derecho
+    if (state.lastIndicators) {
+      const ind = state.lastIndicators;
+      const lastEma20 = ind.ema20[ind.ema20.length - 1];
+      const lastEma50 = ind.ema50[ind.ema50.length - 1];
+      const lastRsi = ind.rsi[ind.rsi.length - 1];
+      const lastBBUp = ind.bbUpper[ind.bbUpper.length - 1];
+      const lastBBMid = ind.bbMid[ind.bbMid.length - 1];
+      const lastBBDown = ind.bbLower[ind.bbLower.length - 1];
+      document.getElementById('indEMA20').textContent = lastEma20 ? lastEma20.toFixed(2) : '---';
+      document.getElementById('indEMA50').textContent = lastEma50 ? lastEma50.toFixed(2) : '---';
+      document.getElementById('indRSI').textContent = lastRsi ? lastRsi.toFixed(1) : '---';
+      document.getElementById('indBBUp').textContent = lastBBUp ? lastBBUp.toFixed(2) : '---';
+      document.getElementById('indBBMid').textContent = lastBBMid ? lastBBMid.toFixed(2) : '---';
+      document.getElementById('indBBDown').textContent = lastBBDown ? lastBBDown.toFixed(2) : '---';
+    }
+    
+    // Score y señal actual
+    if (state.signals && state.signals.length > 0) {
+      const latest = state.signals[0];
+      document.getElementById('indScore').textContent = latest.score.toFixed(1);
+      document.getElementById('indSignal').textContent = latest.direction || '---';
+      document.getElementById('indSignal').style.color = latest.direction === 'CALL' ? 'var(--green)' : 'var(--red)';
+    }
+    
+    // ✅ ACTUALIZAR GRÁFICOS
+    updateCharts(state);
+    
+    // ✅ LISTA DE SEÑALES
+    updateSignalsList(state.signals || []);
+    
+    // ✅ LISTA DE OPERACIONES ABIERTAS
+    updateOpenTrades(state.openTrades || []);
+  }
+
+  if (data.type === 'ACCOUNTS_LIST') {
+    accounts = data.accounts;
+    const select = document.getElementById('accountSelect');
+    select.innerHTML = '<option value="">Selecciona...</option>';
+    accounts.forEach(acc => {
+      const option = document.createElement('option');
+      option.value = acc.id;
+      option.textContent = `${acc.type.toUpperCase()} - $${acc.balance} (${acc.id})`;
+      select.appendChild(option);
+    });
+    log(`📋 ${accounts.length} cuentas disponibles`, 'info');
+  }
+}
+
+function updatePriceTicker() {
+  const priceEl = document.getElementById('livePrice');
+  const changeEl = document.getElementById('priceChange');
+  priceEl.textContent = lastPrice.toFixed(4);
+  if (prevPrice > 0 && lastPrice !== prevPrice) {
+    if (lastPrice > prevPrice) {
+      priceEl.className = 'price';
+      changeEl.innerHTML = `<span style="color: var(--green);">▲ +${(lastPrice - prevPrice).toFixed(4)}</span>`;
+    } else {
+      priceEl.className = 'price down';
+      changeEl.innerHTML = `<span style="color: var(--red);">▼ ${(lastPrice - prevPrice).toFixed(4)}</span>`;
+    }
+  }
+}
+
+function updateSignalsList(signals) {
+  const list = document.getElementById('signalsList');
+  document.getElementById('signalsCount').textContent = signals.length;
+  if (signals.length === 0) {
+    list.innerHTML = '<div style="color: #8b949e; text-align: center; padding: 5px;">Sin señales aún</div>';
+    return;
+  }
+  list.innerHTML = signals.slice(0, 10).map(s => {
+    const time = new Date(s.time * 1000).toLocaleTimeString('es-ES', { hour: '2-digit', minute: '2-digit' });
+    const dirClass = s.direction === 'CALL' ? 'signal-call' : 'signal-put';
+    const arrow = s.direction === 'CALL' ? '▲' : '▼';
+    const statusIcon = s.status === 'executed' ? '💼' : s.status === 'ignored' ? '⚠️' : s.status === 'won' ? '✅' : s.status === 'lost' ? '❌' : s.type === 'manual' ? '🖱️' : '🔍';
+    return `<div class="signal-item">
+      <span>${time}</span>
+      <span class="${dirClass}">${arrow} ${s.direction}</span>
+      <span>${s.score.toFixed(0)}</span>
+      <span>${statusIcon}</span>
+    </div>`;
+  }).join('');
+}
+
+function updateOpenTrades(trades) {
+  const list = document.getElementById('openTradesList');
+  document.getElementById('openTradesCount').textContent = trades.length;
+  if (trades.length === 0) {
+    list.innerHTML = '<div style="color: #8b949e; text-align: center; padding: 5px;">Sin operaciones abiertas</div>';
+    return;
+  }
+  list.innerHTML = trades.map(t => {
+    const time = new Date(t.time).toLocaleTimeString('es-ES', { hour: '2-digit', minute: '2-digit' });
+    const dirClass = t.direction === 'CALL' ? 'signal-call' : 'signal-put';
+    const arrow = t.direction === 'CALL' ? '▲' : '▼';
+    return `<div class="trade-item">
+      <span>${time}</span>
+      <span class="${dirClass}">${arrow} ${t.direction}</span>
+      <span>$${t.stake}</span>
+      <button class="btn btn-close" style="width: auto; padding: 2px 6px; font-size: 9px;" onclick="manualSell(${t.contractId})">✕</button>
+    </div>`;
+  }).join('');
+}
+
+// ==========================================
+// FUNCIONES DE CONTROL
+// ==========================================
+function connectToAccount() {
+  const accountId = document.getElementById('accountSelect').value;
+  if (!accountId) { log("⚠️ Selecciona una cuenta", 'error'); return; }
+  ws.send(JSON.stringify({ type: 'SELECT_ACCOUNT', account_id: accountId }));
+}
+
+function updateConfig() {
+  const config = {
+    threshold: parseInt(document.getElementById('threshold').value),
+    strategy: document.getElementById('strategy').value,
+    symbol: document.getElementById('symbol').value,
+    granularity: parseInt(document.getElementById('granularity').value),
+    mode: document.getElementById('mode').value,
+    stake: parseFloat(document.getElementById('stake').value)
+  };
+  ws.send(JSON.stringify({ type: 'UPDATE_CONFIG', config }));
+  log(`⚙️ Config: ${JSON.stringify(config)}`, 'info');
+}
+
+function startBot() { ws.send(JSON.stringify({ type: 'START_BOT' })); }
+function stopBot() { ws.send(JSON.stringify({ type: 'STOP_BOT' })); }
+
+// ✅ NUEVO: Compra manual
+function manualBuy(direction) {
+  if (!ws || ws.readyState !== WebSocket.OPEN) { log('❌ Sin conexión', 'error'); return; }
+  ws.send(JSON.stringify({ type: 'MANUAL_BUY', direction: direction }));
+  log(`🖱️ Compra manual: ${direction}`, 'trade');
+}
+
+// ✅ NUEVO: Cerrar operación individual
+function manualSell(contractId) {
+  if (!ws || ws.readyState !== WebSocket.OPEN) return;
+  ws.send(JSON.stringify({ type: 'MANUAL_SELL', contractId: contractId }));
+  log(`🔒 Cerrando: ${contractId}`, 'trade');
+}
+
+// ✅ NUEVO: Cerrar todas las operaciones
+function closeAllTrades() {
+  if (!ws || ws.readyState !== WebSocket.OPEN) return;
+  ws.send(JSON.stringify({ type: 'CLOSE_ALL' }));
+  log('🔒 Cerrando todas las operaciones', 'trade');
+}
+
+// ==========================================
+// LOG
+// ==========================================
 function log(msg, type = 'info') {
   const container = document.getElementById('logContainer');
   const div = document.createElement('div');
@@ -230,306 +706,13 @@ function log(msg, type = 'info') {
   while (container.children.length > 100) container.removeChild(container.firstChild);
 }
 
-// Inicializar gráfico
-function initChart() {
-  const ctx = document.getElementById('mainChart').getContext('2d');
-  chart = new Chart(ctx, {
-    type: 'line',
-    data: {
-      labels: [],
-      datasets: [
-        {
-          label: 'Precio',
-          data: [],
-          borderColor: '#58a6ff',
-          backgroundColor: 'rgba(88, 166, 255, 0.1)',
-          borderWidth: 2,
-          fill: false,
-          tension: 0.1,
-          pointRadius: 0
-        },
-        {
-          label: 'EMA 20',
-          data: [],
-          borderColor: '#f39c12',
-          borderWidth: 1.5,
-          fill: false,
-          tension: 0.1,
-          pointRadius: 0
-        },
-        {
-          label: 'EMA 50',
-          data: [],
-          borderColor: '#e74c3c',
-          borderWidth: 1.5,
-          fill: false,
-          tension: 0.1,
-          pointRadius: 0
-        },
-        {
-          label: 'BB Superior',
-          data: [],
-          borderColor: '#9b59b6',
-          backgroundColor: 'rgba(155, 89, 182, 0.1)',
-          borderWidth: 1,
-          fill: '+1',
-          tension: 0.1,
-          pointRadius: 0
-        },
-        {
-          label: 'BB Inferior',
-          data: [],
-          borderColor: '#9b59b6',
-          borderWidth: 1,
-          fill: false,
-          tension: 0.1,
-          pointRadius: 0
-        }
-      ]
-    },
-    options: {
-      responsive: true,
-      maintainAspectRatio: false,
-      animation: false,
-      plugins: {
-        legend: { display: false }
-      },
-      scales: {
-        x: {
-          grid: { color: '#30363d' },
-          ticks: { color: '#8b949e', maxTicksLimit: 10, font: { size: 10 } }
-        },
-        y: {
-          grid: { color: '#30363d' },
-          ticks: { color: '#8b949e' }
-        }
-      }
-    }
-  });
-}
-
-// Actualizar gráfico
-function updateChart(data) {
-  if (!chart || !data.candles || data.candles.length === 0) return;
-  
-  const labels = data.candles.map(c => new Date(c.time * 1000).toLocaleTimeString('es-ES', { hour: '2-digit', minute: '2-digit' }));
-  const prices = data.candles.map(c => c.close);
-  
-  chart.data.labels = labels;
-  chart.data.datasets[0].data = prices;
-  chart.data.datasets[1].data = data.ema20 || [];
-  chart.data.datasets[2].data = data.ema50 || [];
-  chart.data.datasets[3].data = data.bbUpper || [];
-  chart.data.datasets[4].data = data.bbLower || [];
-  
-  chart.update('none');
-  
-  // Actualizar precio en vivo
-  if (data.lastPrice) {
-    document.getElementById('livePrice').textContent = data.lastPrice.toFixed(4);
-    document.getElementById('symbolLabel').textContent = document.getElementById('chartSymbol').value;
-  }
-}
-
-// Conectar al servidor
-function connect() {
-  if (ws && ws.readyState === WebSocket.OPEN) return;
-  
-  log("Conectando...", 'info');
-  ws = new WebSocket(SERVER_URL);
-
-  ws.onopen = () => {
-    log("✅ Conectado", 'success');
-    document.getElementById('btnStart').disabled = false;
-  };
-
-  ws.onmessage = (e) => {
-    try {
-      const data = JSON.parse(e.data);
-      handleServerMessage(data);
-    } catch (err) {
-      log(`Error: ${err.message}`, 'error');
-    }
-  };
-
-  ws.onclose = () => {
-    log("🔌 Desconectado", 'error');
-    setTimeout(connect, 3000);
-  };
-}
-
-function handleServerMessage(data) {
-  // Datos de gráfico
-  if (data.type === 'CHART_DATA') {
-    updateChart(data.data);
-  }
-  
-  // Análisis con indicadores
-  if (data.type === 'ANALYSIS') {
-    document.getElementById('analysisCount').textContent = data.analysisCount;
-    document.getElementById('indScore').textContent = data.score.toFixed(1);
-    
-    if (data.details) {
-      document.getElementById('indEMA20').textContent = data.details.ema20?.toFixed(2) || '---';
-      document.getElementById('indEMA50').textContent = data.details.ema50?.toFixed(2) || '---';
-      document.getElementById('indRSI').textContent = data.details.rsi?.toFixed(1) || '---';
-      document.getElementById('indBBUp').textContent = data.details.bbUpper?.toFixed(2) || '---';
-      document.getElementById('indBBDown').textContent = data.details.bbLower?.toFixed(2) || '---';
-    }
-    
-    // Actualizar indicador de señal
-    const signalEl = document.getElementById('signalIndicator');
-    if (data.score >= data.threshold && data.direction) {
-      signalEl.textContent = `🎯 ${data.direction} - Score: ${data.score.toFixed(1)}`;
-      signalEl.className = `signal-indicator signal-${data.direction.toLowerCase()}`;
-    } else {
-      signalEl.textContent = `ESPERANDO - Score: ${data.score.toFixed(1)}`;
-      signalEl.className = 'signal-indicator signal-neutral';
-    }
-  }
-  
-  // Estado del bot
-  if (data.type === 'STATE_UPDATE') {
-    const s = data.state;
-    document.getElementById('botStatus').textContent = s.botConfig.isRunning ? '🟢 Operando' : '🔴 Detenido';
-    document.getElementById('accountId').textContent = s.currentAccountId || '---';
-    if (s.riskManager) {
-      document.getElementById('balance').textContent = s.riskManager.balance?.toFixed(2) || '---';
-      document.getElementById('tradesToday').textContent = s.riskManager.tradesToday;
-      const winRate = s.riskManager.tradesToday > 0 ? ((s.riskManager.wins / s.riskManager.tradesToday) * 100).toFixed(0) : 0;
-      document.getElementById('winRate').textContent = winRate + '%';
-    }
-  }
-  
-  // Contrato ejecutado
-  if (data.type === 'TRADE_EXECUTED') {
-    currentContractId = data.contractId;
-    document.getElementById('currentContract').textContent = `Contrato: ${data.contractId}`;
-    document.getElementById('btnClose').disabled = false;
-    log(`💼 Contrato: ${data.contractId}`, 'trade');
-  }
-  
-  // Resultado de trade
-  if (data.type === 'TRADE_RESULT') {
-    if (data.contractId) {
-      currentContractId = null;
-      document.getElementById('currentContract').textContent = 'Sin contrato activo';
-      document.getElementById('btnClose').disabled = true;
-    }
-  }
-  
-  // Log
-  if (data.type === 'LOG') {
-    log(data.message, data.level || 'info');
-  }
-}
-
-// Cambiar símbolo
-function changeSymbol() {
-  const symbol = document.getElementById('chartSymbol').value;
-  const granularity = document.getElementById('chartGranularity').value;
-  log(`🔄 Cambiando a ${symbol} (${granularity}s)`, 'info');
-  
-  if (ws && ws.readyState === WebSocket.OPEN) {
-    ws.send(JSON.stringify({ 
-      type: 'UPDATE_CONFIG', 
-      config: { symbol, granularity: parseInt(granularity) }
-    }));
-  }
-}
-
-// Actualizar gráfico manualmente
-function refreshChart() {
-  if (ws && ws.readyState === WebSocket.OPEN) {
-    ws.send(JSON.stringify({ type: 'REQUEST_CHART' }));
-    log('🔄 Gráfico actualizado', 'info');
-  }
-}
-
-// Operación manual
-function executeManualTrade(direction) {
-  const duration = parseInt(document.getElementById('manualDuration').value);
-  const durationUnit = document.getElementById('manualDurationUnit').value;
-  const stake = parseFloat(document.getElementById('manualStake').value);
-  
-  if (!currentAccountId) {
-    log('⚠️ No hay cuenta conectada', 'error');
-    return;
-  }
-  
-  log(`🎯 Operación manual: ${direction} | $${stake} | ${duration}${durationUnit}`, 'trade');
-  
-  if (ws && ws.readyState === WebSocket.OPEN) {
-    ws.send(JSON.stringify({
-      type: 'MANUAL_TRADE',
-      direction,
-      duration,
-      durationUnit,
-      stake
-    }));
-  }
-}
-
-// Cerrar contrato
-function closeCurrentContract() {
-  if (!currentContractId) {
-    log('⚠️ No hay contrato activo', 'error');
-    return;
-  }
-  
-  log(`🛑 Cerrando contrato: ${currentContractId}`, 'trade');
-  
-  if (ws && ws.readyState === WebSocket.OPEN) {
-    ws.send(JSON.stringify({
-      type: 'CLOSE_CONTRACT',
-      contractId: currentContractId
-    }));
-  }
-}
-
-// Actualizar configuración
-function updateConfig() {
-  const config = {
-    threshold: parseInt(document.getElementById('threshold').value),
-    strategy: document.getElementById('strategy').value,
-    mode: document.getElementById('mode').value
-  };
-  
-  if (ws && ws.readyState === WebSocket.OPEN) {
-    ws.send(JSON.stringify({ type: 'UPDATE_CONFIG', config }));
-    log('⚙️ Configuración actualizada', 'info');
-  }
-}
-
-function startBot() {
-  if (ws && ws.readyState === WebSocket.OPEN) {
-    ws.send(JSON.stringify({ type: 'START_BOT' }));
-    log('🤖 Bot iniciado', 'success');
-    document.getElementById('btnStart').disabled = true;
-    document.getElementById('btnStop').disabled = false;
-  }
-}
-
-function stopBot() {
-  if (ws && ws.readyState === WebSocket.OPEN) {
-    ws.send(JSON.stringify({ type: 'STOP_BOT' }));
-    log('🛑 Bot detenido', 'error');
-    document.getElementById('btnStart').disabled = false;
-    document.getElementById('btnStop').disabled = true;
-  }
-}
-
+// ==========================================
+// INICIALIZACIÓN
+// ==========================================
 window.onload = () => {
-  log("🚀 Panel iniciado", 'info');
-  initChart();
+  log("🚀 Panel gráfico iniciado", 'info');
+  initCharts();
   connect();
-  
-  // Solicitar gráfico inicial
-  setTimeout(() => {
-    if (ws && ws.readyState === WebSocket.OPEN) {
-      ws.send(JSON.stringify({ type: 'REQUEST_CHART' }));
-    }
-  }, 2000);
 };
 </script>
 </body>
