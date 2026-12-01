@@ -26,21 +26,16 @@ const state = {
   accounts: [],
   logs: [],
   connectedClients: [],
-  // ✅ NUEVO: Datos para gráficos
   chartData: {
     labels: [],
     prices: [],
     ema20: [],
     ema50: [],
-    rsi: [],
     bbUpper: [],
-    bbLower: [],
-    bbMid: [],
-    signals: [] // Marcadores de señales de trading
+    bbLower: []
   },
-  // ✅ NUEVO: Operaciones manuales
-  manualTrades: [],
-  lastEval: null // Última evaluación de estrategia
+  lastEval: null,
+  manualTrades: []
 };
 
 function log(msg, type = 'info') {
@@ -65,7 +60,10 @@ const TA = {
   rsi: (data, period = 14) => {
     if (data.length < period + 1) return [];
     let gains = 0, losses = 0;
-    for (let i = 1; i <= period; i++) { const diff = data[i] - data[i - 1]; if (diff > 0) gains += diff; else losses -= diff; }
+    for (let i = 1; i <= period; i++) { 
+      const diff = data[i] - data[i - 1]; 
+      if (diff > 0) gains += diff; else losses -= diff; 
+    }
     let avgGain = gains / period, avgLoss = losses / period;
     const rsiArray = [];
     for (let i = period + 1; i < data.length; i++) {
@@ -296,7 +294,7 @@ async function getPrivateUrl(accountId) {
 }
 
 // ==========================================
-// SERVIDOR HTTP + WEBSOCKET
+// SERVIDOR HTTP
 // ==========================================
 const server = http.createServer((req, res) => {
   if (req.url === '/diagnostico') {
@@ -315,13 +313,13 @@ const wss = new WebSocket.Server({ server });
 
 server.listen(PORT, () => {
   console.log(`🚀 [SERVER] Bot Autónomo iniciado en puerto ${PORT}`);
-  console.log(`🌐 Panel Trading: http://localhost:${PORT}/`);
-  console.log(`🌐 Diagnóstico: http://localhost:${PORT}/diagnostico`);
+  console.log(`🌐 Panel Trading: https://deriv-proxy-hwhi.onrender.com/`);
+  console.log(`🌐 Diagnóstico: https://deriv-proxy-hwhi.onrender.com/diagnostico`);
   initializeBot();
 });
 
 // ==========================================
-// HTML DE DIAGNÓSTICO (Simple)
+// HTML DIAGNÓSTICO
 // ==========================================
 function generateDiagnosticHTML() {
   const s = state;
@@ -339,7 +337,7 @@ function generateDiagnosticHTML() {
 }
 
 // ==========================================
-// HTML DE TRADING (Completo con gráficos)
+// HTML TRADING (con escape correcto)
 // ==========================================
 function generateTradingHTML() {
   return `<!DOCTYPE html>
@@ -347,11 +345,11 @@ function generateTradingHTML() {
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
-<title>Deriv Pro Trader - Panel Completo</title>
-<script src="https://cdn.jsdelivr.net/npm/chart.js"></script>
+<title>Deriv Pro Trader</title>
+<script src="https://cdn.jsdelivr.net/npm/chart.js"><\/script>
 <style>
   :root { --bg: #0d1117; --card: #161b22; --border: #30363d; --text: #c9d1d9; --green: #2ea043; --red: #da3633; --blue: #58a6ff; --yellow: #d29922; --purple: #a371f7; }
-  * { box-sizing: border-box; margin: 0; padding: 0; font-family: 'Segoe UI', system-ui, sans-serif; }
+  * { box-sizing: border-box; margin: 0; padding: 0; font-family: 'Segoe UI', sans-serif; }
   body { background: var(--bg); color: var(--text); padding: 15px; font-size: 13px; }
   .container { max-width: 1600px; margin: 0 auto; }
   .grid { display: grid; grid-template-columns: 300px 1fr 300px; gap: 15px; }
@@ -397,7 +395,6 @@ function generateTradingHTML() {
 <body>
 <div class="container">
   <div class="grid">
-    <!-- COLUMNA IZQUIERDA: Configuración -->
     <div>
       <div class="card">
         <h3>🔌 Conexión</h3>
@@ -465,7 +462,6 @@ function generateTradingHTML() {
       </div>
     </div>
 
-    <!-- COLUMNA CENTRAL: Gráfico y Señales -->
     <div>
       <div class="card">
         <h3>📈 Gráfico en Tiempo Real - <span id="chartSymbol">R_75</span></h3>
@@ -500,7 +496,6 @@ function generateTradingHTML() {
       </div>
     </div>
 
-    <!-- COLUMNA DERECHA: Estadísticas y Logs -->
     <div>
       <div class="card">
         <h3>📊 Estadísticas</h3>
@@ -538,7 +533,6 @@ function generateTradingHTML() {
 const SERVER_URL = window.location.origin.replace('http', 'ws');
 let ws = null;
 let chart = null;
-let chartData = { labels: [], prices: [], ema20: [], ema50: [], bbUpper: [], bbLower: [] };
 
 function log(msg, type = 'info') {
   const container = document.getElementById('logContainer');
@@ -585,7 +579,6 @@ function handleServerMessage(data) {
 }
 
 function updateUI(s) {
-  // Actualizar cuentas
   if (s.accounts && s.accounts.length > 0) {
     const select = document.getElementById('accountSelect');
     if (select.options.length <= 1) {
@@ -599,7 +592,6 @@ function updateUI(s) {
     }
   }
 
-  // Estado del bot
   const pulseDot = document.getElementById('pulseDot');
   const botStatusText = document.getElementById('botStatusText');
   if (s.botConfig && s.botConfig.isRunning) {
@@ -614,7 +606,6 @@ function updateUI(s) {
     document.getElementById('btnStop').disabled = true;
   }
 
-  // Indicadores
   if (s.lastPrice) document.getElementById('indPrice').textContent = s.lastPrice.toFixed(4);
   if (s.riskManager) {
     document.getElementById('balance').textContent = s.riskManager.balance.toFixed(2);
@@ -628,20 +619,18 @@ function updateUI(s) {
 function updateChart(s) {
   if (!s.chartData || s.chartData.labels.length === 0) return;
   
-  chartData = s.chartData;
-  
   if (!chart) {
     const ctx = document.getElementById('mainChart').getContext('2d');
     chart = new Chart(ctx, {
       type: 'line',
       data: {
-        labels: chartData.labels,
+        labels: s.chartData.labels,
         datasets: [
-          { label: 'Precio', data: chartData.prices, borderColor: '#58a6ff', backgroundColor: 'rgba(88, 166, 255, 0.1)', borderWidth: 2, fill: false, tension: 0.1, pointRadius: 0 },
-          { label: 'EMA 20', data: chartData.ema20, borderColor: '#d29922', borderWidth: 1.5, fill: false, tension: 0.1, pointRadius: 0 },
-          { label: 'EMA 50', data: chartData.ema50, borderColor: '#a371f7', borderWidth: 1.5, fill: false, tension: 0.1, pointRadius: 0 },
-          { label: 'BB Superior', data: chartData.bbUpper, borderColor: '#da3633', borderWidth: 1, borderDash: [5, 5], fill: false, tension: 0.1, pointRadius: 0 },
-          { label: 'BB Inferior', data: chartData.bbLower, borderColor: '#da3633', borderWidth: 1, borderDash: [5, 5], fill: false, tension: 0.1, pointRadius: 0 }
+          { label: 'Precio', data: s.chartData.prices, borderColor: '#58a6ff', backgroundColor: 'rgba(88, 166, 255, 0.1)', borderWidth: 2, fill: true, tension: 0.1, pointRadius: 0 },
+          { label: 'EMA 20', data: s.chartData.ema20, borderColor: '#d29922', borderWidth: 1.5, fill: false, tension: 0.1, pointRadius: 0 },
+          { label: 'EMA 50', data: s.chartData.ema50, borderColor: '#a371f7', borderWidth: 1.5, fill: false, tension: 0.1, pointRadius: 0 },
+          { label: 'BB Superior', data: s.chartData.bbUpper, borderColor: '#da3633', borderWidth: 1, borderDash: [5, 5], fill: false, tension: 0.1, pointRadius: 0 },
+          { label: 'BB Inferior', data: s.chartData.bbLower, borderColor: '#da3633', borderWidth: 1, borderDash: [5, 5], fill: false, tension: 0.1, pointRadius: 0 }
         ]
       },
       options: {
@@ -656,23 +645,21 @@ function updateChart(s) {
       }
     });
   } else {
-    chart.data.labels = chartData.labels;
-    chart.data.datasets[0].data = chartData.prices;
-    chart.data.datasets[1].data = chartData.ema20;
-    chart.data.datasets[2].data = chartData.ema50;
-    chart.data.datasets[3].data = chartData.bbUpper;
-    chart.data.datasets[4].data = chartData.bbLower;
+    chart.data.labels = s.chartData.labels;
+    chart.data.datasets[0].data = s.chartData.prices;
+    chart.data.datasets[1].data = s.chartData.ema20;
+    chart.data.datasets[2].data = s.chartData.ema50;
+    chart.data.datasets[3].data = s.chartData.bbUpper;
+    chart.data.datasets[4].data = s.chartData.bbLower;
     chart.update();
   }
 
-  // Actualizar score y razón
   if (s.lastEval) {
     document.getElementById('oppScore').textContent = s.lastEval.score.toFixed(1);
     document.getElementById('oppReason').textContent = s.lastEval.reason;
     const scoreEl = document.getElementById('oppScore');
     scoreEl.className = 'signal-score ' + (s.lastEval.score >= 60 ? 'signal-high' : s.lastEval.score >= 40 ? 'signal-med' : 'signal-low');
     
-    // Actualizar indicadores
     if (s.lastEval.details) {
       const d = s.lastEval.details;
       document.getElementById('indEMA20').textContent = d.ema20 ? d.ema20.toFixed(2) : '---';
@@ -709,14 +696,11 @@ function stopBot() { ws.send(JSON.stringify({ type: 'STOP_BOT' })); }
 function manualTrade(direction) {
   const stake = parseFloat(document.getElementById('stake').value);
   ws.send(JSON.stringify({ type: 'MANUAL_TRADE', direction, stake }));
-  log('💼 Operación manual: ' + direction + ' $' + stake, 'trade');
+  log('💼 Trade manual: ' + direction + ' $' + stake, 'trade');
 }
 
-window.onload = () => {
-  log("🚀 Panel de trading iniciado", 'info');
-  connect();
-};
-</script>
+window.onload = () => { log("🚀 Panel iniciado", 'info'); connect(); };
+<\/script>
 </body>
 </html>`;
 }
@@ -927,7 +911,7 @@ function handleDerivData(data) {
 }
 
 // ==========================================
-// ACTUALIZAR DATOS DEL GRÁFICO
+// ACTUALIZAR GRÁFICO
 // ==========================================
 function updateChartData() {
   if (state.candles.length === 0) return;
