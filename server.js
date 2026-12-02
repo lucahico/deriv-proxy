@@ -262,19 +262,57 @@ class RiskManager {
 }
 
 // ==========================================
-// API DERIV
+// API DERIV - CARGA DE CUENTAS MEJORADA
 // ==========================================
-async function getAllAccounts() {
+async function loadAccounts() {
   try {
+    log(`🔄 Cargando cuentas desde Deriv...`);
+    
+    // Intento 1: Endpoint de lista de cuentas
     const res = await fetch(`${API_BASE}/trading/v1/options/accounts`, {
-      headers: { 'Authorization': `Bearer ${DERIV_PAT}`, 'Deriv-App-ID': DERIV_APP_ID }
+      headers: { 
+        'Authorization': `Bearer ${DERIV_PAT}`, 
+        'Deriv-App-ID': DERIV_APP_ID 
+      }
     });
-    if (!res.ok) return [];
+    
+    if (!res.ok) {
+      log(`❌ Error HTTP ${res.status} al cargar cuentas`);
+      return false;
+    }
+    
     const data = await res.json();
-    return data.data || [];
+    log(`📡 Respuesta API: ${JSON.stringify(data).substring(0, 200)}`);
+    
+    // Manejar diferentes formatos de respuesta
+    let accountsList = [];
+    if (data.accounts && Array.isArray(data.accounts)) {
+      accountsList = data.accounts;
+    } else if (data.data && Array.isArray(data.data)) {
+      accountsList = data.data;
+    } else if (data.authorize && data.authorize.account_list) {
+      accountsList = data.authorize.account_list;
+    }
+    
+    if (accountsList.length === 0) {
+      log(`⚠️ No se encontraron cuentas en la respuesta`);
+      return false;
+    }
+    
+    // Normalizar formato de cuentas
+    state.accounts = accountsList.map(acc => ({
+      id: acc.loginid || acc.account_id || acc.id,
+      type: acc.account_type || acc.type || 'unknown',
+      balance: parseFloat(acc.balance || 0),
+      currency: acc.currency || 'USD',
+      status: acc.status || 'active'
+    }));
+    
+    log(`✅ ${state.accounts.length} cuentas cargadas: ${state.accounts.map(a => a.id).join(', ')}`);
+    return true;
   } catch (error) {
-    log(`❌ Error cuentas: ${error.message}`);
-    return [];
+    log(`❌ Error cargando cuentas: ${error.message}`);
+    return false;
   }
 }
 
@@ -296,13 +334,22 @@ async function getPrivateUrl(accountId) {
 // ==========================================
 // SERVIDOR HTTP
 // ==========================================
-const server = http.createServer((req, res) => {
+const server = http.createServer(async (req, res) => {
   if (req.url === '/diagnostico') {
     res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8' });
     res.end(generateDiagnosticHTML());
   } else if (req.url === '/' || req.url === '/trading') {
     res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8' });
     res.end(generateTradingHTML());
+  } else if (req.url === '/api/accounts') {
+    // ✅ Endpoint para debug de cuentas
+    const success = await loadAccounts();
+    res.writeHead(200, { 'Content-Type': 'application/json' });
+    res.end(JSON.stringify({ 
+      success, 
+      count: state.accounts.length, 
+      accounts: state.accounts 
+    }));
   } else {
     res.writeHead(404);
     res.end('Not Found');
@@ -315,7 +362,9 @@ server.listen(PORT, () => {
   console.log(`🚀 [SERVER] Bot Autónomo iniciado en puerto ${PORT}`);
   console.log(`🌐 Panel Trading: https://deriv-proxy-hwhi.onrender.com/`);
   console.log(`🌐 Diagnóstico: https://deriv-proxy-hwhi.onrender.com/diagnostico`);
-  initializeBot();
+  console.log(`🌐 API Cuentas: https://deriv-proxy-hwhi.onrender.com/api/accounts`);
+  // Cargar cuentas al iniciar
+  loadAccounts();
 });
 
 // ==========================================
@@ -331,13 +380,16 @@ function generateDiagnosticHTML() {
   const statusColor = s.botConfig.isRunning ? '#2ea043' : '#da3633';
   const statusText = s.botConfig.isRunning ? '🟢 OPERANDO' : '🔴 DETENIDO';
   const derivStatus = isDerivConnected ? '🟢 Conectado' : '🔴 Desconectado';
+  const accountsHtml = s.accounts.length > 0 
+    ? s.accounts.map(a => `<div style="padding: 5px; background: #0d1117; margin: 5px 0; border-radius: 4px;">${a.id} - ${a.type} - $${a.balance}</div>`).join('')
+    : '<div style="color: #d29922;">No hay cuentas cargadas. Visita /api/accounts para debug</div>';
   const logsHtml = s.logs.map(l => `<div style="font-family: monospace; font-size: 12px; padding: 2px 0; border-bottom: 1px solid #30363d;">${l}</div>`).join('');
 
-  return `<!DOCTYPE html><html lang="es"><head><meta charset="UTF-8"><meta http-equiv="refresh" content="5"><title>Diagnóstico Bot Deriv</title><style>body{background:#0d1117;color:#c9d1d9;font-family:sans-serif;padding:20px;margin:0}.container{max-width:800px;margin:0 auto}h1{color:#58a6ff;border-bottom:1px solid #30363d;padding-bottom:10px}.grid{display:grid;grid-template-columns:1fr 1fr;gap:15px;margin-bottom:20px}.card{background:#161b22;border:1px solid #30363d;border-radius:6px;padding:15px}.card h3{color:#8b949e;font-size:12px;text-transform:uppercase;margin:0 0 10px 0}.stat{font-size:24px;font-weight:bold;margin-bottom:5px}.stat-label{font-size:12px;color:#8b949e}.log-box{background:#010409;border:1px solid #30363d;border-radius:6px;padding:10px;height:300px;overflow-y:auto}.refresh{text-align:center;font-size:12px;color:#8b949e;margin-top:20px}</style></head><body><div class="container"><h1>🔍 Diagnóstico en Tiempo Real</h1><div class="grid"><div class="card"><h3>Estado del Bot</h3><div class="stat" style="color:${statusColor}">${statusText}</div><div class="stat-label">Uptime: ${hours}h ${mins}m</div></div><div class="card"><h3>Conexión Deriv</h3><div class="stat" style="color:${isDerivConnected ? '#2ea043' : '#da3633'}">${derivStatus}</div><div class="stat-label">Cuenta: ${s.currentAccountId || 'Ninguna'}</div></div><div class="card"><h3>Análisis Técnico</h3><div class="stat" style="color:${lastAnalysisSecs < 15 ? '#2ea043' : '#d29922'}">${lastAnalysisSecs < 15 ? '✅ Normal' : '⚠️ Detenido'}</div><div class="stat-label">Último hace: ${lastAnalysisSecs}s | Total: ${s.analysisCount}</div></div><div class="card"><h3>Mercado</h3><div class="stat">${s.lastPrice.toFixed(4)}</div><div class="stat-label">Velas: ${s.candles.length} | Ticks: ${s.tickCount}</div></div></div><div class="card" style="margin-bottom:20px"><h3>Configuración Activa</h3><div style="display:flex;gap:20px;font-size:14px"><span>Estrategia: <b>${s.botConfig.strategy}</b></span><span>Umbral: <b>${s.botConfig.threshold}</b></span><span>Activo: <b>${s.botConfig.symbol}</b></span><span>Modo: <b>${s.botConfig.mode.toUpperCase()}</b></span><span>Stake: <b>$${s.botConfig.stake}</b></span></div></div><div class="card"><h3>📝 Logs Recientes</h3><div class="log-box">${logsHtml || '<div style="color:#8b949e">Sin logs aún...</div>'}</div></div><div class="refresh">🔄 Auto-refresh cada 5 segundos</div></div></body></html>`;
+  return `<!DOCTYPE html><html lang="es"><head><meta charset="UTF-8"><meta http-equiv="refresh" content="5"><title>Diagnóstico Bot Deriv</title><style>body{background:#0d1117;color:#c9d1d9;font-family:sans-serif;padding:20px;margin:0}.container{max-width:800px;margin:0 auto}h1{color:#58a6ff;border-bottom:1px solid #30363d;padding-bottom:10px}.grid{display:grid;grid-template-columns:1fr 1fr;gap:15px;margin-bottom:20px}.card{background:#161b22;border:1px solid #30363d;border-radius:6px;padding:15px}.card h3{color:#8b949e;font-size:12px;text-transform:uppercase;margin:0 0 10px 0}.stat{font-size:24px;font-weight:bold;margin-bottom:5px}.stat-label{font-size:12px;color:#8b949e}.log-box{background:#010409;border:1px solid #30363d;border-radius:6px;padding:10px;height:300px;overflow-y:auto}.refresh{text-align:center;font-size:12px;color:#8b949e;margin-top:20px}</style></head><body><div class="container"><h1>🔍 Diagnóstico en Tiempo Real</h1><div class="grid"><div class="card"><h3>Estado del Bot</h3><div class="stat" style="color:${statusColor}">${statusText}</div><div class="stat-label">Uptime: ${hours}h ${mins}m</div></div><div class="card"><h3>Conexión Deriv</h3><div class="stat" style="color:${isDerivConnected ? '#2ea043' : '#da3633'}">${derivStatus}</div><div class="stat-label">Cuenta: ${s.currentAccountId || 'Ninguna'}</div></div><div class="card"><h3>Análisis Técnico</h3><div class="stat" style="color:${lastAnalysisSecs < 15 ? '#2ea043' : '#d29922'}">${lastAnalysisSecs < 15 ? '✅ Normal' : '⚠️ Detenido'}</div><div class="stat-label">Último hace: ${lastAnalysisSecs}s | Total: ${s.analysisCount}</div></div><div class="card"><h3>Mercado</h3><div class="stat">${s.lastPrice.toFixed(4)}</div><div class="stat-label">Velas: ${s.candles.length} | Ticks: ${s.tickCount}</div></div></div><div class="card" style="margin-bottom:20px"><h3>📋 Cuentas Disponibles (${s.accounts.length})</h3><div>${accountsHtml}</div></div><div class="card" style="margin-bottom:20px"><h3>Configuración Activa</h3><div style="display:flex;gap:20px;font-size:14px;flex-wrap:wrap"><span>Estrategia: <b>${s.botConfig.strategy}</b></span><span>Umbral: <b>${s.botConfig.threshold}</b></span><span>Activo: <b>${s.botConfig.symbol}</b></span><span>Modo: <b>${s.botConfig.mode.toUpperCase()}</b></span><span>Stake: <b>$${s.botConfig.stake}</b></span></div></div><div class="card"><h3>📝 Logs Recientes</h3><div class="log-box">${logsHtml || '<div style="color:#8b949e">Sin logs aún...</div>'}</div></div><div class="refresh">🔄 Auto-refresh cada 5 segundos</div></div></body></html>`;
 }
 
 // ==========================================
-// HTML TRADING (con escape correcto)
+// HTML TRADING
 // ==========================================
 function generateTradingHTML() {
   return `<!DOCTYPE html>
@@ -403,9 +455,13 @@ function generateTradingHTML() {
         </div>
         <div class="form-group">
           <label>Cuenta</label>
-          <select id="accountSelect"><option value="">Selecciona...</option></select>
+          <select id="accountSelect"><option value="">Cargando...</option></select>
         </div>
-        <button class="btn btn-primary" onclick="connectToAccount()">Conectar</button>
+        <div style="display: grid; grid-template-columns: 1fr 1fr; gap: 5px;">
+          <button class="btn btn-primary" onclick="connectToAccount()">Conectar</button>
+          <button class="btn" style="background: #58a6ff; color: white;" onclick="reloadAccounts()">🔄 Recargar</button>
+        </div>
+        <div id="accountStatus" style="font-size: 10px; color: #8b949e; margin-top: 5px; text-align: center;"></div>
       </div>
 
       <div class="card">
@@ -575,6 +631,13 @@ function handleServerMessage(data) {
     const s = data.state;
     updateUI(s);
     updateChart(s);
+    if (data.message) {
+      const statusEl = document.getElementById('accountStatus');
+      if (statusEl) {
+        statusEl.textContent = data.message;
+        setTimeout(() => { statusEl.textContent = ''; }, 3000);
+      }
+    }
   }
 }
 
@@ -582,13 +645,14 @@ function updateUI(s) {
   if (s.accounts && s.accounts.length > 0) {
     const select = document.getElementById('accountSelect');
     if (select.options.length <= 1) {
-      select.innerHTML = '<option value="">Selecciona...</option>';
+      select.innerHTML = '<option value="">Selecciona cuenta...</option>';
       s.accounts.forEach(acc => {
         const option = document.createElement('option');
         option.value = acc.id;
-        option.textContent = acc.type.toUpperCase() + ' - $' + acc.balance + ' ' + acc.currency;
+        option.textContent = acc.type.toUpperCase() + ' - $' + acc.balance + ' (' + acc.id + ')';
         select.appendChild(option);
       });
+      log('📋 ' + s.accounts.length + ' cuentas disponibles', 'success');
     }
   }
 
@@ -677,6 +741,12 @@ function connectToAccount() {
   ws.send(JSON.stringify({ type: 'SELECT_ACCOUNT', account_id: accountId }));
 }
 
+function reloadAccounts() {
+  log('🔄 Recargando cuentas...', 'info');
+  document.getElementById('accountStatus').textContent = 'Recargando...';
+  ws.send(JSON.stringify({ type: 'RELOAD_ACCOUNTS' }));
+}
+
 function updateConfig() {
   const config = {
     threshold: parseInt(document.getElementById('threshold').value),
@@ -706,29 +776,17 @@ window.onload = () => { log("🚀 Panel iniciado", 'info'); connect(); };
 }
 
 // ==========================================
-// INICIALIZACIÓN
-// ==========================================
-async function initializeBot() {
-  try {
-    const res = await fetch(`${API_BASE}/trading/v1/options/accounts`, {
-      headers: { 'Authorization': `Bearer ${DERIV_PAT}`, 'Deriv-App-ID': DERIV_APP_ID }
-    });
-    if (res.ok) {
-      const data = await res.json();
-      state.accounts = data.data || [];
-      log(`📋 ${state.accounts.length} cuentas cargadas`);
-    }
-  } catch (error) {
-    log(`❌ Error cargando cuentas: ${error.message}`);
-  }
-}
-
-// ==========================================
 // WEBSOCKET HANDLER
 // ==========================================
-wss.on('connection', (ws) => {
+wss.on('connection', async (ws) => {
   log('📱 Cliente conectado');
   state.connectedClients.push(ws);
+  
+  // Cargar cuentas si están vacías
+  if (state.accounts.length === 0) {
+    await loadAccounts();
+  }
+  
   ws.send(JSON.stringify({ type: 'STATE_UPDATE', state: getPublicState() }));
 
   ws.on('message', async (msg) => {
@@ -763,6 +821,15 @@ wss.on('connection', (ws) => {
       else if (data.type === 'MANUAL_TRADE') {
         log(`💼 Trade manual: ${data.direction} $${data.stake}`);
         executeTrade(data.direction, 5, 't', data.stake);
+      }
+      else if (data.type === 'RELOAD_ACCOUNTS') {
+        log('🔄 Recargando cuentas manualmente...');
+        const success = await loadAccounts();
+        broadcast({ 
+          type: 'STATE_UPDATE', 
+          state: getPublicState(),
+          message: success ? '✅ Cuentas recargadas' : '❌ Error al recargar'
+        });
       }
     } catch (err) {
       log(`❌ Error: ${err.message}`);
@@ -828,8 +895,8 @@ async function connectToDeriv(accountId) {
 
     state.derivWs.on('open', () => {
       log(`🟢 Conectado a Deriv (${accountId})`);
-      const account = state.accounts.find(a => a.account_id === accountId);
-      const balance = account ? parseFloat(account.balance) : 1000;
+      const account = state.accounts.find(a => a.id === accountId);
+      const balance = account ? account.balance : 1000;
       state.riskManager = new RiskManager(balance, state.botConfig.stake);
       
       state.derivWs.send(JSON.stringify({ balance: 1, subscribe: 1 }));
@@ -984,5 +1051,9 @@ function executeTrade(direction, duration, durationUnit, stakeOverride = null) {
   };
   
   log(`📤 Enviando: ${JSON.stringify(proposal)}`);
-  state.derivWs.send(JSON.stringify(proposal));
+  if (state.derivWs && state.derivWs.readyState === WebSocket.OPEN) {
+    state.derivWs.send(JSON.stringify(proposal));
+  } else {
+    log(`❌ No hay conexión con Deriv`);
+  }
 }
