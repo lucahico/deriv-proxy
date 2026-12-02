@@ -35,7 +35,8 @@ const state = {
     bbLower: []
   },
   lastEval: null,
-  manualTrades: []
+  manualTrades: [], // ✅ Lista de trades manuales activos
+  manualTradeCounter: 0
 };
 
 function log(msg, type = 'info') {
@@ -244,8 +245,9 @@ class RiskManager {
     return { allowed: true, reason: "OK" };
   }
 
-  recordTrade(isWin) {
+  recordTrade(isWin, profit = 0) {
     this.tradesToday++;
+    this.currentBalance += profit;
     if (isWin) { this.wins++; this.lossStreak = 0; this.currentStake = this.baseStake; }
     else {
       this.losses++; this.lossStreak++;
@@ -262,44 +264,23 @@ class RiskManager {
 }
 
 // ==========================================
-// API DERIV - CARGA DE CUENTAS MEJORADA
+// API DERIV
 // ==========================================
 async function loadAccounts() {
   try {
     log(`🔄 Cargando cuentas desde Deriv...`);
-    
-    // Intento 1: Endpoint de lista de cuentas
     const res = await fetch(`${API_BASE}/trading/v1/options/accounts`, {
-      headers: { 
-        'Authorization': `Bearer ${DERIV_PAT}`, 
-        'Deriv-App-ID': DERIV_APP_ID 
-      }
+      headers: { 'Authorization': `Bearer ${DERIV_PAT}`, 'Deriv-App-ID': DERIV_APP_ID }
     });
-    
-    if (!res.ok) {
-      log(`❌ Error HTTP ${res.status} al cargar cuentas`);
-      return false;
-    }
-    
+    if (!res.ok) { log(`❌ Error HTTP ${res.status}`); return false; }
     const data = await res.json();
-    log(`📡 Respuesta API: ${JSON.stringify(data).substring(0, 200)}`);
-    
-    // Manejar diferentes formatos de respuesta
     let accountsList = [];
-    if (data.accounts && Array.isArray(data.accounts)) {
-      accountsList = data.accounts;
-    } else if (data.data && Array.isArray(data.data)) {
-      accountsList = data.data;
-    } else if (data.authorize && data.authorize.account_list) {
-      accountsList = data.authorize.account_list;
-    }
+    if (data.accounts && Array.isArray(data.accounts)) accountsList = data.accounts;
+    else if (data.data && Array.isArray(data.data)) accountsList = data.data;
+    else if (data.authorize && data.authorize.account_list) accountsList = data.authorize.account_list;
     
-    if (accountsList.length === 0) {
-      log(`⚠️ No se encontraron cuentas en la respuesta`);
-      return false;
-    }
+    if (accountsList.length === 0) { log(`⚠️ No se encontraron cuentas`); return false; }
     
-    // Normalizar formato de cuentas
     state.accounts = accountsList.map(acc => ({
       id: acc.loginid || acc.account_id || acc.id,
       type: acc.account_type || acc.type || 'unknown',
@@ -307,11 +288,10 @@ async function loadAccounts() {
       currency: acc.currency || 'USD',
       status: acc.status || 'active'
     }));
-    
-    log(`✅ ${state.accounts.length} cuentas cargadas: ${state.accounts.map(a => a.id).join(', ')}`);
+    log(`✅ ${state.accounts.length} cuentas: ${state.accounts.map(a => a.id).join(', ')}`);
     return true;
   } catch (error) {
-    log(`❌ Error cargando cuentas: ${error.message}`);
+    log(`❌ Error cuentas: ${error.message}`);
     return false;
   }
 }
@@ -326,7 +306,7 @@ async function getPrivateUrl(accountId) {
     const data = await res.json();
     return data.data?.url || null;
   } catch (error) {
-    log(`❌ Error URL privada: ${error.message}`);
+    log(`❌ Error URL: ${error.message}`);
     return null;
   }
 }
@@ -342,14 +322,9 @@ const server = http.createServer(async (req, res) => {
     res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8' });
     res.end(generateTradingHTML());
   } else if (req.url === '/api/accounts') {
-    // ✅ Endpoint para debug de cuentas
     const success = await loadAccounts();
     res.writeHead(200, { 'Content-Type': 'application/json' });
-    res.end(JSON.stringify({ 
-      success, 
-      count: state.accounts.length, 
-      accounts: state.accounts 
-    }));
+    res.end(JSON.stringify({ success, count: state.accounts.length, accounts: state.accounts }));
   } else {
     res.writeHead(404);
     res.end('Not Found');
@@ -359,11 +334,9 @@ const server = http.createServer(async (req, res) => {
 const wss = new WebSocket.Server({ server });
 
 server.listen(PORT, () => {
-  console.log(`🚀 [SERVER] Bot Autónomo iniciado en puerto ${PORT}`);
-  console.log(`🌐 Panel Trading: https://deriv-proxy-hwhi.onrender.com/`);
+  console.log(`🚀 [SERVER] Bot iniciado en puerto ${PORT}`);
+  console.log(`🌐 Trading: https://deriv-proxy-hwhi.onrender.com/`);
   console.log(`🌐 Diagnóstico: https://deriv-proxy-hwhi.onrender.com/diagnostico`);
-  console.log(`🌐 API Cuentas: https://deriv-proxy-hwhi.onrender.com/api/accounts`);
-  // Cargar cuentas al iniciar
   loadAccounts();
 });
 
@@ -382,10 +355,10 @@ function generateDiagnosticHTML() {
   const derivStatus = isDerivConnected ? '🟢 Conectado' : '🔴 Desconectado';
   const accountsHtml = s.accounts.length > 0 
     ? s.accounts.map(a => `<div style="padding: 5px; background: #0d1117; margin: 5px 0; border-radius: 4px;">${a.id} - ${a.type} - $${a.balance}</div>`).join('')
-    : '<div style="color: #d29922;">No hay cuentas cargadas. Visita /api/accounts para debug</div>';
+    : '<div style="color: #d29922;">No hay cuentas</div>';
   const logsHtml = s.logs.map(l => `<div style="font-family: monospace; font-size: 12px; padding: 2px 0; border-bottom: 1px solid #30363d;">${l}</div>`).join('');
 
-  return `<!DOCTYPE html><html lang="es"><head><meta charset="UTF-8"><meta http-equiv="refresh" content="5"><title>Diagnóstico Bot Deriv</title><style>body{background:#0d1117;color:#c9d1d9;font-family:sans-serif;padding:20px;margin:0}.container{max-width:800px;margin:0 auto}h1{color:#58a6ff;border-bottom:1px solid #30363d;padding-bottom:10px}.grid{display:grid;grid-template-columns:1fr 1fr;gap:15px;margin-bottom:20px}.card{background:#161b22;border:1px solid #30363d;border-radius:6px;padding:15px}.card h3{color:#8b949e;font-size:12px;text-transform:uppercase;margin:0 0 10px 0}.stat{font-size:24px;font-weight:bold;margin-bottom:5px}.stat-label{font-size:12px;color:#8b949e}.log-box{background:#010409;border:1px solid #30363d;border-radius:6px;padding:10px;height:300px;overflow-y:auto}.refresh{text-align:center;font-size:12px;color:#8b949e;margin-top:20px}</style></head><body><div class="container"><h1>🔍 Diagnóstico en Tiempo Real</h1><div class="grid"><div class="card"><h3>Estado del Bot</h3><div class="stat" style="color:${statusColor}">${statusText}</div><div class="stat-label">Uptime: ${hours}h ${mins}m</div></div><div class="card"><h3>Conexión Deriv</h3><div class="stat" style="color:${isDerivConnected ? '#2ea043' : '#da3633'}">${derivStatus}</div><div class="stat-label">Cuenta: ${s.currentAccountId || 'Ninguna'}</div></div><div class="card"><h3>Análisis Técnico</h3><div class="stat" style="color:${lastAnalysisSecs < 15 ? '#2ea043' : '#d29922'}">${lastAnalysisSecs < 15 ? '✅ Normal' : '⚠️ Detenido'}</div><div class="stat-label">Último hace: ${lastAnalysisSecs}s | Total: ${s.analysisCount}</div></div><div class="card"><h3>Mercado</h3><div class="stat">${s.lastPrice.toFixed(4)}</div><div class="stat-label">Velas: ${s.candles.length} | Ticks: ${s.tickCount}</div></div></div><div class="card" style="margin-bottom:20px"><h3>📋 Cuentas Disponibles (${s.accounts.length})</h3><div>${accountsHtml}</div></div><div class="card" style="margin-bottom:20px"><h3>Configuración Activa</h3><div style="display:flex;gap:20px;font-size:14px;flex-wrap:wrap"><span>Estrategia: <b>${s.botConfig.strategy}</b></span><span>Umbral: <b>${s.botConfig.threshold}</b></span><span>Activo: <b>${s.botConfig.symbol}</b></span><span>Modo: <b>${s.botConfig.mode.toUpperCase()}</b></span><span>Stake: <b>$${s.botConfig.stake}</b></span></div></div><div class="card"><h3>📝 Logs Recientes</h3><div class="log-box">${logsHtml || '<div style="color:#8b949e">Sin logs aún...</div>'}</div></div><div class="refresh">🔄 Auto-refresh cada 5 segundos</div></div></body></html>`;
+  return `<!DOCTYPE html><html lang="es"><head><meta charset="UTF-8"><meta http-equiv="refresh" content="5"><title>Diagnóstico</title><style>body{background:#0d1117;color:#c9d1d9;font-family:sans-serif;padding:20px;margin:0}.container{max-width:800px;margin:0 auto}h1{color:#58a6ff;border-bottom:1px solid #30363d;padding-bottom:10px}.grid{display:grid;grid-template-columns:1fr 1fr;gap:15px;margin-bottom:20px}.card{background:#161b22;border:1px solid #30363d;border-radius:6px;padding:15px}.card h3{color:#8b949e;font-size:12px;text-transform:uppercase;margin:0 0 10px 0}.stat{font-size:24px;font-weight:bold;margin-bottom:5px}.stat-label{font-size:12px;color:#8b949e}.log-box{background:#010409;border:1px solid #30363d;border-radius:6px;padding:10px;height:300px;overflow-y:auto}</style></head><body><div class="container"><h1>🔍 Diagnóstico</h1><div class="grid"><div class="card"><h3>Bot</h3><div class="stat" style="color:${statusColor}">${statusText}</div><div class="stat-label">Uptime: ${hours}h ${mins}m</div></div><div class="card"><h3>Deriv</h3><div class="stat" style="color:${isDerivConnected ? '#2ea043' : '#da3633'}">${derivStatus}</div><div class="stat-label">Cuenta: ${s.currentAccountId || 'Ninguna'}</div></div><div class="card"><h3>Análisis</h3><div class="stat" style="color:${lastAnalysisSecs < 15 ? '#2ea043' : '#d29922'}">${lastAnalysisSecs < 15 ? '✅ Normal' : '⚠️ Detenido'}</div><div class="stat-label">Último: ${lastAnalysisSecs}s | Total: ${s.analysisCount}</div></div><div class="card"><h3>Mercado</h3><div class="stat">${s.lastPrice.toFixed(4)}</div><div class="stat-label">Velas: ${s.candles.length} | Ticks: ${s.tickCount}</div></div></div><div class="card" style="margin-bottom:20px"><h3>Cuentas (${s.accounts.length})</h3><div>${accountsHtml}</div></div><div class="card" style="margin-bottom:20px"><h3>Config</h3><div style="display:flex;gap:20px;font-size:14px;flex-wrap:wrap"><span>Strat: <b>${s.botConfig.strategy}</b></span><span>Umbral: <b>${s.botConfig.threshold}</b></span><span>Activo: <b>${s.botConfig.symbol}</b></span><span>Gran: <b>${s.botConfig.granularity}s</b></span><span>Modo: <b>${s.botConfig.mode.toUpperCase()}</b></span></div></div><div class="card"><h3>Logs</h3><div class="log-box">${logsHtml || '<div style="color:#8b949e">Sin logs</div>'}</div></div></div></body></html>`;
 }
 
 // ==========================================
@@ -415,6 +388,7 @@ function generateTradingHTML() {
   .btn-danger { background: var(--red); color: white; }
   .btn-call { background: var(--green); color: white; font-size: 16px; padding: 15px; }
   .btn-put { background: var(--red); color: white; font-size: 16px; padding: 15px; }
+  .btn-close { background: #d29922; color: white; font-size: 10px; padding: 4px 8px; width: auto; margin: 0; }
   .btn:disabled { background: var(--border); color: #8b949e; cursor: not-allowed; }
   .status-badge { display: inline-block; padding: 4px 10px; border-radius: 10px; font-size: 11px; font-weight: bold; }
   .status-connected { background: #1a4d2e; color: var(--green); }
@@ -437,11 +411,15 @@ function generateTradingHTML() {
   .signal-high { color: var(--green); }
   .signal-med { color: var(--yellow); }
   .signal-low { color: var(--red); }
-  .trades-list { max-height: 200px; overflow-y: auto; }
-  .trade-item { display: flex; justify-content: space-between; padding: 6px; border-bottom: 1px solid var(--border); font-size: 11px; }
+  .trades-list { max-height: 250px; overflow-y: auto; }
+  .trade-item { display: flex; justify-content: space-between; align-items: center; padding: 6px; border-bottom: 1px solid var(--border); font-size: 11px; gap: 5px; }
+  .trade-item.active { background: rgba(210, 153, 34, 0.1); border-left: 3px solid var(--yellow); }
+  .trade-item.closed { opacity: 0.6; }
   .pulse-dot { width: 12px; height: 12px; border-radius: 50%; background: var(--red); display: inline-block; margin-right: 8px; }
   .pulse-dot.active { background: var(--green); animation: pulse 1.5s infinite; }
   @keyframes pulse { 0%, 100% { opacity: 1; } 50% { opacity: 0.5; } }
+  .trade-info { flex: 1; }
+  .trade-actions { display: flex; gap: 3px; }
 </style>
 </head>
 <body>
@@ -488,9 +466,19 @@ function generateTradingHTML() {
         <div class="form-group">
           <label>Granularidad</label>
           <select id="granularity">
-            <option value="60">1 minuto</option>
-            <option value="300" selected>5 minutos</option>
-            <option value="900">15 minutos</option>
+            <optgroup label="Segundos">
+              <option value="30">30 segundos</option>
+              <option value="60" selected>60 segundos (1 min)</option>
+              <option value="120">120 segundos (2 min)</option>
+              <option value="180">180 segundos (3 min)</option>
+            </optgroup>
+            <optgroup label="Minutos">
+              <option value="300">5 minutos</option>
+              <option value="600">10 minutos</option>
+              <option value="900">15 minutos</option>
+              <option value="1800">30 minutos</option>
+              <option value="3600">1 hora</option>
+            </optgroup>
           </select>
         </div>
         <div class="form-group">
@@ -520,7 +508,7 @@ function generateTradingHTML() {
 
     <div>
       <div class="card">
-        <h3>📈 Gráfico en Tiempo Real - <span id="chartSymbol">R_75</span></h3>
+        <h3>📈 Gráfico - <span id="chartSymbol">R_75</span> (<span id="chartGranularity">60s</span>)</h3>
         <div class="signal-indicator">
           <div style="font-size: 11px; color: #8b949e;">SCORE DE OPORTUNIDAD</div>
           <div class="signal-score signal-low" id="oppScore">0</div>
@@ -540,12 +528,12 @@ function generateTradingHTML() {
           <button class="btn btn-put" onclick="manualTrade('PUT')">▼ PUT</button>
         </div>
         <div style="margin-top: 10px; font-size: 11px; color: #8b949e; text-align: center;">
-          Stake: $<span id="manualStake">0.35</span> | Duración: <span id="manualDuration">5</span>t
+          Stake: $<span id="manualStake">0.35</span> | Granularidad: <span id="manualGranularity">60</span>s
         </div>
       </div>
 
       <div class="card">
-        <h3>📋 Operaciones Manuales</h3>
+        <h3>📋 Operaciones Manuales (<span id="activeTradesCount">0</span> activas)</h3>
         <div class="trades-list" id="tradesList">
           <div style="text-align: center; color: #8b949e; padding: 10px;">Sin operaciones</div>
         </div>
@@ -602,11 +590,11 @@ function log(msg, type = 'info') {
 
 function connect() {
   if (ws && ws.readyState === WebSocket.OPEN) return;
-  log("Conectando al servidor...", 'info');
+  log("Conectando...", 'info');
   ws = new WebSocket(SERVER_URL);
 
   ws.onopen = () => {
-    log("✅ Conectado al servidor", 'success');
+    log("✅ Conectado", 'success');
     document.getElementById('statusBadge').textContent = 'Conectado';
     document.getElementById('statusBadge').className = 'status-badge status-connected';
   };
@@ -623,7 +611,7 @@ function connect() {
     setTimeout(connect, 3000);
   };
 
-  ws.onerror = () => log("❌ Error de conexión", 'error');
+  ws.onerror = () => log("❌ Error conexión", 'error');
 }
 
 function handleServerMessage(data) {
@@ -645,14 +633,14 @@ function updateUI(s) {
   if (s.accounts && s.accounts.length > 0) {
     const select = document.getElementById('accountSelect');
     if (select.options.length <= 1) {
-      select.innerHTML = '<option value="">Selecciona cuenta...</option>';
+      select.innerHTML = '<option value="">Selecciona...</option>';
       s.accounts.forEach(acc => {
         const option = document.createElement('option');
         option.value = acc.id;
         option.textContent = acc.type.toUpperCase() + ' - $' + acc.balance + ' (' + acc.id + ')';
         select.appendChild(option);
       });
-      log('📋 ' + s.accounts.length + ' cuentas disponibles', 'success');
+      log('📋 ' + s.accounts.length + ' cuentas', 'success');
     }
   }
 
@@ -660,7 +648,7 @@ function updateUI(s) {
   const botStatusText = document.getElementById('botStatusText');
   if (s.botConfig && s.botConfig.isRunning) {
     pulseDot.className = 'pulse-dot active';
-    botStatusText.textContent = '🟢 Bot Activo - Analizando...';
+    botStatusText.textContent = '🟢 Bot Activo';
     document.getElementById('btnStart').disabled = true;
     document.getElementById('btnStop').disabled = false;
   } else {
@@ -678,6 +666,40 @@ function updateUI(s) {
     document.getElementById('losses').textContent = s.riskManager.losses;
   }
   document.getElementById('manualStake').textContent = s.botConfig ? s.botConfig.stake : 0.35;
+  document.getElementById('manualGranularity').textContent = s.botConfig ? s.botConfig.granularity : 60;
+  document.getElementById('chartGranularity').textContent = s.botConfig ? s.botConfig.granularity + 's' : '60s';
+  document.getElementById('chartSymbol').textContent = s.botConfig ? s.botConfig.symbol : 'R_75';
+
+  // ✅ Actualizar lista de trades manuales
+  updateManualTradesList(s.manualTrades || []);
+}
+
+function updateManualTradesList(trades) {
+  const list = document.getElementById('tradesList');
+  const activeCount = trades.filter(t => !t.closed).length;
+  document.getElementById('activeTradesCount').textContent = activeCount;
+  
+  if (trades.length === 0) {
+    list.innerHTML = '<div style="text-align: center; color: #8b949e; padding: 10px;">Sin operaciones</div>';
+    return;
+  }
+  
+  list.innerHTML = trades.map(t => {
+    const statusClass = t.closed ? 'closed' : 'active';
+    const statusText = t.closed ? (t.profit > 0 ? '✅ Ganada' : '❌ Perdida') : '⏳ Activa';
+    const profitText = t.closed ? '$' + (t.profit || 0).toFixed(2) : '...';
+    const closeBtn = t.closed ? '' : '<button class="btn btn-close" onclick="closeManualTrade(\\'' + t.contractId + '\\')">Cerrar</button>';
+    return '<div class="trade-item ' + statusClass + '">' +
+      '<div class="trade-info">' +
+        '<div><b>' + t.direction + '</b> $' + t.stake.toFixed(2) + '</div>' +
+        '<div style="font-size: 10px; color: #8b949e;">' + t.time + ' | ' + statusText + '</div>' +
+      '</div>' +
+      '<div style="text-align: right;">' +
+        '<div style="font-weight: bold;">' + profitText + '</div>' +
+        '<div class="trade-actions">' + closeBtn + '</div>' +
+      '</div>' +
+    '</div>';
+  }).join('');
 }
 
 function updateChart(s) {
@@ -693,8 +715,8 @@ function updateChart(s) {
           { label: 'Precio', data: s.chartData.prices, borderColor: '#58a6ff', backgroundColor: 'rgba(88, 166, 255, 0.1)', borderWidth: 2, fill: true, tension: 0.1, pointRadius: 0 },
           { label: 'EMA 20', data: s.chartData.ema20, borderColor: '#d29922', borderWidth: 1.5, fill: false, tension: 0.1, pointRadius: 0 },
           { label: 'EMA 50', data: s.chartData.ema50, borderColor: '#a371f7', borderWidth: 1.5, fill: false, tension: 0.1, pointRadius: 0 },
-          { label: 'BB Superior', data: s.chartData.bbUpper, borderColor: '#da3633', borderWidth: 1, borderDash: [5, 5], fill: false, tension: 0.1, pointRadius: 0 },
-          { label: 'BB Inferior', data: s.chartData.bbLower, borderColor: '#da3633', borderWidth: 1, borderDash: [5, 5], fill: false, tension: 0.1, pointRadius: 0 }
+          { label: 'BB Sup', data: s.chartData.bbUpper, borderColor: '#da3633', borderWidth: 1, borderDash: [5, 5], fill: false, tension: 0.1, pointRadius: 0 },
+          { label: 'BB Inf', data: s.chartData.bbLower, borderColor: '#da3633', borderWidth: 1, borderDash: [5, 5], fill: false, tension: 0.1, pointRadius: 0 }
         ]
       },
       options: {
@@ -737,12 +759,12 @@ function updateChart(s) {
 
 function connectToAccount() {
   const accountId = document.getElementById('accountSelect').value;
-  if (!accountId) { log("⚠️ Selecciona una cuenta", 'error'); return; }
+  if (!accountId) { log("⚠️ Selecciona cuenta", 'error'); return; }
   ws.send(JSON.stringify({ type: 'SELECT_ACCOUNT', account_id: accountId }));
 }
 
 function reloadAccounts() {
-  log('🔄 Recargando cuentas...', 'info');
+  log('🔄 Recargando...', 'info');
   document.getElementById('accountStatus').textContent = 'Recargando...';
   ws.send(JSON.stringify({ type: 'RELOAD_ACCOUNTS' }));
 }
@@ -757,7 +779,7 @@ function updateConfig() {
     stake: parseFloat(document.getElementById('stake').value)
   };
   ws.send(JSON.stringify({ type: 'UPDATE_CONFIG', config }));
-  log('⚙️ Configuración actualizada', 'info');
+  log('⚙️ Config: ' + config.strategy + ' | ' + config.granularity + 's | Umbral ' + config.threshold, 'info');
 }
 
 function startBot() { ws.send(JSON.stringify({ type: 'START_BOT' })); }
@@ -765,8 +787,16 @@ function stopBot() { ws.send(JSON.stringify({ type: 'STOP_BOT' })); }
 
 function manualTrade(direction) {
   const stake = parseFloat(document.getElementById('stake').value);
-  ws.send(JSON.stringify({ type: 'MANUAL_TRADE', direction, stake }));
-  log('💼 Trade manual: ' + direction + ' $' + stake, 'trade');
+  const granularity = parseInt(document.getElementById('granularity').value);
+  ws.send(JSON.stringify({ type: 'MANUAL_TRADE', direction, stake, granularity }));
+  log('💼 Trade manual: ' + direction + ' $' + stake + ' ' + granularity + 's', 'trade');
+}
+
+// ✅ NUEVO: Cerrar trade manual
+function closeManualTrade(contractId) {
+  if (!confirm('¿Cerrar operación ' + contractId + '?')) return;
+  log('🔒 Cerrando trade: ' + contractId, 'trade');
+  ws.send(JSON.stringify({ type: 'CLOSE_MANUAL_TRADE', contractId }));
 }
 
 window.onload = () => { log("🚀 Panel iniciado", 'info'); connect(); };
@@ -782,7 +812,6 @@ wss.on('connection', async (ws) => {
   log('📱 Cliente conectado');
   state.connectedClients.push(ws);
   
-  // Cargar cuentas si están vacías
   if (state.accounts.length === 0) {
     await loadAccounts();
   }
@@ -800,7 +829,7 @@ wss.on('connection', async (ws) => {
       } 
       else if (data.type === 'UPDATE_CONFIG') {
         state.botConfig = { ...state.botConfig, ...data.config };
-        log(`⚙️ Config: ${state.botConfig.strategy} / Umbral ${state.botConfig.threshold}`);
+        log(`⚙️ Config: ${state.botConfig.strategy} | ${state.botConfig.granularity}s | Umbral ${state.botConfig.threshold}`);
         broadcast({ type: 'STATE_UPDATE', state: getPublicState() });
       }
       else if (data.type === 'START_BOT') {
@@ -819,17 +848,16 @@ wss.on('connection', async (ws) => {
         broadcast({ type: 'STATE_UPDATE', state: getPublicState() });
       }
       else if (data.type === 'MANUAL_TRADE') {
-        log(`💼 Trade manual: ${data.direction} $${data.stake}`);
-        executeTrade(data.direction, 5, 't', data.stake);
+        log(`💼 Trade manual: ${data.direction} $${data.stake} ${data.granularity}s`);
+        executeTrade(data.direction, data.granularity, 's', data.stake, true);
+      }
+      else if (data.type === 'CLOSE_MANUAL_TRADE') {
+        closeManualTrade(data.contractId);
       }
       else if (data.type === 'RELOAD_ACCOUNTS') {
-        log('🔄 Recargando cuentas manualmente...');
+        log('🔄 Recargando cuentas...');
         const success = await loadAccounts();
-        broadcast({ 
-          type: 'STATE_UPDATE', 
-          state: getPublicState(),
-          message: success ? '✅ Cuentas recargadas' : '❌ Error al recargar'
-        });
+        broadcast({ type: 'STATE_UPDATE', state: getPublicState(), message: success ? '✅ Cuentas recargadas' : '❌ Error' });
       }
     } catch (err) {
       log(`❌ Error: ${err.message}`);
@@ -861,7 +889,8 @@ function getPublicState() {
       losses: state.riskManager.losses
     } : null,
     chartData: state.chartData,
-    lastEval: state.lastEval
+    lastEval: state.lastEval,
+    manualTrades: state.manualTrades
   };
 }
 
@@ -953,28 +982,106 @@ function handleDerivData(data) {
     }
   }
   if (data.msg_type === 'proposal') {
-    if (data.error) log(`❌ Error propuesta: ${data.error.message}`);
-    else {
-      log(`✅ Propuesta: ${data.proposal.id}`);
-      state.derivWs.send(JSON.stringify({ buy: data.proposal.id, price: data.proposal.ask_price }));
+    if (data.error) {
+      log(`❌ Error propuesta: ${data.error.message}`);
+      broadcast({ type: 'STATE_UPDATE', state: getPublicState(), message: '❌ ' + data.error.message });
+      return;
     }
+    log(`✅ Propuesta: ${data.proposal.id}`);
+    state.derivWs.send(JSON.stringify({ buy: data.proposal.id, price: data.proposal.ask_price }));
   }
   if (data.msg_type === 'buy') {
-    if (data.error) log(`❌ Error compra: ${data.error.message}`);
-    else {
-      log(`💼 Operación: ${data.buy.contract_id}`);
-      state.derivWs.send(JSON.stringify({ proposal_open_contract: 1, contract_id: data.buy.contract_id, subscribe: 1 }));
+    if (data.error) {
+      log(`❌ Error compra: ${data.error.message}`);
+      return;
     }
+    const contractId = data.buy.contract_id;
+    log(`💼 Operación: ${contractId}`);
+    
+    // ✅ Si es trade manual, agregarlo a la lista
+    const manualTrade = state.manualTrades.find(t => t.pending && t.stake === parseFloat(data.buy.buy_price));
+    if (manualTrade) {
+      manualTrade.contractId = contractId;
+      manualTrade.pending = false;
+      manualTrade.buyPrice = parseFloat(data.buy.buy_price);
+      log(`📌 Trade manual registrado: ${contractId}`);
+    }
+    
+    state.derivWs.send(JSON.stringify({ proposal_open_contract: 1, contract_id: contractId, subscribe: 1 }));
+    broadcast({ type: 'STATE_UPDATE', state: getPublicState() });
   }
-  if (data.msg_type === 'proposal_open_contract' && data.proposal_open_contract.is_sold) {
-    const profit = parseFloat(data.proposal_open_contract.profit);
-    const isWin = profit > 0;
-    if (state.riskManager) {
-      state.riskManager.recordTrade(isWin);
-      log(`${isWin ? '✅' : '❌'} Trade ${isWin ? 'GANADO' : 'PERDIDO'}: $${profit.toFixed(2)}`);
+  if (data.msg_type === 'sell') {
+    if (data.error) {
+      log(`❌ Error cierre: ${data.error.message}`);
+      broadcast({ type: 'STATE_UPDATE', state: getPublicState(), message: '❌ ' + data.error.message });
+      return;
+    }
+    log(`✅ Trade cerrado: ${data.sell.contract_id} | Profit: $${data.sell.sold_for}`);
+    const trade = state.manualTrades.find(t => t.contractId === data.sell.contract_id);
+    if (trade) {
+      trade.closed = true;
+      trade.profit = parseFloat(data.sell.sold_for) - (trade.buyPrice || trade.stake);
+      trade.closeTime = new Date().toLocaleTimeString();
+      if (state.riskManager) {
+        state.riskManager.recordTrade(trade.profit > 0, trade.profit);
+      }
+    }
+    broadcast({ type: 'STATE_UPDATE', state: getPublicState() });
+  }
+  if (data.msg_type === 'proposal_open_contract') {
+    const contract = data.proposal_open_contract;
+    if (contract.is_sold) {
+      const profit = parseFloat(contract.profit);
+      const isWin = profit > 0;
+      const contractId = contract.contract_id;
+      
+      if (state.riskManager) {
+        state.riskManager.recordTrade(isWin, profit);
+      }
+      
+      // ✅ Actualizar trade manual si existe
+      const trade = state.manualTrades.find(t => t.contractId === contractId);
+      if (trade && !trade.closed) {
+        trade.closed = true;
+        trade.profit = profit;
+        trade.closeTime = new Date().toLocaleTimeString();
+      }
+      
+      log(`${isWin ? '✅' : '❌'} Trade ${isWin ? 'GANADO' : 'PERDIDO'}: $${profit.toFixed(2)} (${contractId})`);
+      broadcast({ type: 'STATE_UPDATE', state: getPublicState() });
+    } else {
+      // ✅ Actualizar precio actual de trades manuales activos
+      const contractId = contract.contract_id;
+      const trade = state.manualTrades.find(t => t.contractId === contractId);
+      if (trade && !trade.closed) {
+        trade.currentProfit = parseFloat(contract.profit);
+        trade.currentPrice = parseFloat(contract.current_spot);
+      }
     }
   }
   broadcast({ type: 'STATE_UPDATE', state: getPublicState() });
+}
+
+// ==========================================
+// CERRAR TRADE MANUAL
+// ==========================================
+function closeManualTrade(contractId) {
+  const trade = state.manualTrades.find(t => t.contractId === contractId);
+  if (!trade) {
+    log(`❌ Trade no encontrado: ${contractId}`);
+    return;
+  }
+  if (trade.closed) {
+    log(`⚠️ Trade ya cerrado: ${contractId}`);
+    return;
+  }
+  if (!state.derivWs || state.derivWs.readyState !== WebSocket.OPEN) {
+    log(`❌ No hay conexión con Deriv`);
+    return;
+  }
+  
+  log(`🔒 Cerrando trade: ${contractId}`);
+  state.derivWs.send(JSON.stringify({ sell: contractId, price: 0 }));
 }
 
 // ==========================================
@@ -1040,9 +1147,9 @@ function startAnalysisLoop() {
   }, 5000);
 }
 
-function executeTrade(direction, duration, durationUnit, stakeOverride = null) {
-  const stake = stakeOverride || round2(state.riskManager.currentStake);
-  if (stake < 0.35) return;
+function executeTrade(direction, duration, durationUnit, stakeOverride = null, isManual = false) {
+  const stake = stakeOverride ? round2(stakeOverride) : round2(state.riskManager.currentStake);
+  if (stake < 0.35) { log(`⚠️ Stake muy bajo: $${stake}`); return; }
   
   const proposal = {
     proposal: 1, amount: parseFloat(stake.toFixed(2)), basis: 'stake',
@@ -1050,7 +1157,26 @@ function executeTrade(direction, duration, durationUnit, stakeOverride = null) {
     duration_unit: durationUnit, underlying_symbol: state.botConfig.symbol
   };
   
-  log(`📤 Enviando: ${JSON.stringify(proposal)}`);
+  log(`📤 Enviando: ${direction} $${stake} ${duration}${durationUnit}`);
+  
+  // ✅ Si es trade manual, registrarlo como pendiente
+  if (isManual) {
+    state.manualTradeCounter++;
+    state.manualTrades.unshift({
+      id: state.manualTradeCounter,
+      direction: direction,
+      stake: stake,
+      duration: duration,
+      durationUnit: durationUnit,
+      time: new Date().toLocaleTimeString(),
+      pending: true,
+      closed: false,
+      profit: 0,
+      currentProfit: 0
+    });
+    log(`📌 Trade manual pendiente #${state.manualTradeCounter}`);
+  }
+  
   if (state.derivWs && state.derivWs.readyState === WebSocket.OPEN) {
     state.derivWs.send(JSON.stringify(proposal));
   } else {
