@@ -7,52 +7,17 @@
   <meta http-equiv="refresh" content="0; url=https://deriv-proxy-hwhi.onrender.com/">
   <style>
     * { box-sizing: border-box; margin: 0; padding: 0; font-family: 'Segoe UI', sans-serif; }
-    body { 
-      background: #0d1117; 
-      color: #c9d1d9; 
-      display: flex; 
-      justify-content: center; 
-      align-items: center; 
-      height: 100vh;
-      text-align: center;
-    }
-    .container {
-      max-width: 500px;
-      padding: 30px;
-    }
+    body { background: #0d1117; color: #c9d1d9; display: flex; justify-content: center; align-items: center; height: 100vh; text-align: center; }
+    .container { max-width: 500px; padding: 30px; }
     h1 { color: #58a6ff; margin-bottom: 15px; font-size: 24px; }
     p { color: #8b949e; margin-bottom: 20px; font-size: 14px; }
     .links { display: flex; flex-direction: column; gap: 10px; }
-    .btn {
-      display: block;
-      padding: 12px 20px;
-      background: #2ea043;
-      color: white;
-      text-decoration: none;
-      border-radius: 6px;
-      font-weight: bold;
-      transition: background 0.2s;
-    }
+    .btn { display: block; padding: 12px 20px; background: #2ea043; color: white; text-decoration: none; border-radius: 6px; font-weight: bold; }
     .btn:hover { background: #3fb950; }
     .btn-secondary { background: #30363d; }
     .btn-secondary:hover { background: #484f58; }
-    .status { 
-      margin-top: 20px; 
-      padding: 10px; 
-      background: #161b22; 
-      border-radius: 6px;
-      font-size: 12px;
-      color: #8b949e;
-    }
-    .loader {
-      border: 3px solid #30363d;
-      border-top: 3px solid #58a6ff;
-      border-radius: 50%;
-      width: 30px;
-      height: 30px;
-      animation: spin 1s linear infinite;
-      margin: 20px auto;
-    }
+    .status { margin-top: 20px; padding: 10px; background: #161b22; border-radius: 6px; font-size: 12px; color: #8b949e; }
+    .loader { border: 3px solid #30363d; border-top: 3px solid #58a6ff; border-radius: 50%; width: 30px; height: 30px; animation: spin 1s linear infinite; margin: 20px auto; }
     @keyframes spin { 0% { transform: rotate(0deg); } 100% { transform: rotate(360deg); } }
   </style>
 </head>
@@ -61,42 +26,23 @@
     <h1>🚀 Deriv Pro Trader</h1>
     <p>Redirigiendo al panel de trading...</p>
     <div class="loader"></div>
-    
     <div class="links">
-      <a href="https://deriv-proxy-hwhi.onrender.com/" class="btn">
-        📊 Ir al Panel de Trading
-      </a>
-      <a href="https://deriv-proxy-hwhi.onrender.com/diagnostico" class="btn btn-secondary">
-        🔍 Panel de Diagnóstico
-      </a>
+      <a href="https://deriv-proxy-hwhi.onrender.com/" class="btn">📊 Panel de Trading</a>
+      <a href="https://deriv-proxy-hwhi.onrender.com/diagnostico" class="btn btn-secondary">🔍 Diagnóstico</a>
     </div>
-
-    <div class="status">
-      <strong>Estado del servidor:</strong><br>
-      <span id="serverStatus">Verificando...</span>
-    </div>
-
-    <p style="margin-top: 20px; font-size: 11px;">
-      Si la redirección no funciona automáticamente, haz clic en los botones de arriba.
-    </p>
+    <div class="status"><strong>Estado:</strong><br><span id="serverStatus">Verificando...</span></div>
   </div>
-
   <script>
     async function checkServer() {
-      const statusEl = document.getElementById('serverStatus');
+      const el = document.getElementById('serverStatus');
       try {
-        const response = await fetch('https://deriv-proxy-hwhi.onrender.com/api/accounts', { method: 'GET' });
-        if (response.ok) {
-          const data = await response.json();
-          statusEl.innerHTML = '<span style="color: #2ea043;">🟢 Servidor activo | ' + data.count + ' cuentas</span>';
-        } else {
-          statusEl.innerHTML = '<span style="color: #d29922;">🟡 Servidor iniciando...</span>';
-        }
-      } catch (error) {
-        statusEl.innerHTML = '<span style="color: #da3633;">🔴 Servidor no disponible</span>';
-      }
+        const r = await fetch('https://deriv-proxy-hwhi.onrender.com/api/accounts');
+        if (r.ok) {
+          const d = await r.json();
+          el.innerHTML = '<span style="color:#2ea043">🟢 Activo | ' + d.count + ' cuentas</span>';
+        } else el.innerHTML = '<span style="color:#d29922">🟡 Iniciando...</span>';
+      } catch (e) { el.innerHTML = '<span style="color:#da3633">🔴 No disponible</span>'; }
     }
-    
     checkServer();
     setInterval(checkServer, 10000);
   </script>
