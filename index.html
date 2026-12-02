@@ -82,13 +82,13 @@
   </div>
 
   <script>
-    // Verificar estado del servidor
     async function checkServer() {
       const statusEl = document.getElementById('serverStatus');
       try {
-        const response = await fetch('https://deriv-proxy-hwhi.onrender.com/', { method: 'HEAD' });
+        const response = await fetch('https://deriv-proxy-hwhi.onrender.com/api/accounts', { method: 'GET' });
         if (response.ok) {
-          statusEl.innerHTML = '<span style="color: #2ea043;">🟢 Servidor activo</span>';
+          const data = await response.json();
+          statusEl.innerHTML = '<span style="color: #2ea043;">🟢 Servidor activo | ' + data.count + ' cuentas</span>';
         } else {
           statusEl.innerHTML = '<span style="color: #d29922;">🟡 Servidor iniciando...</span>';
         }
