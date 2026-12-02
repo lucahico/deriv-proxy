@@ -7,9 +7,6 @@ const API_BASE = "https://api.derivws.com";
 
 const PORT = process.env.PORT || 8080;
 
-// ==========================================
-// ESTADO GLOBAL
-// ==========================================
 const state = {
   derivWs: null,
   currentAccountId: null,
@@ -26,17 +23,11 @@ const state = {
   accounts: [],
   logs: [],
   connectedClients: [],
-  chartData: {
-    labels: [],
-    prices: [],
-    ema20: [],
-    ema50: [],
-    bbUpper: [],
-    bbLower: []
-  },
+  chartData: { labels: [], prices: [], ema20: [], ema50: [], bbUpper: [], bbLower: [] },
   lastEval: null,
-  manualTrades: [], // ✅ Lista de trades manuales activos
-  manualTradeCounter: 0
+  manualTrades: [],
+  manualTradeCounter: 0,
+  candleSubscriptionId: null
 };
 
 function log(msg, type = 'info') {
@@ -109,9 +100,6 @@ const TA = {
   }
 };
 
-// ==========================================
-// ESTRATEGIAS
-// ==========================================
 const StrategyEngine = {
   evaluate: (strategy, candles) => {
     if (candles.length < 50) return { score: 0, reason: "Datos insuficientes", direction: null, duration: 5, durationUnit: 't', details: {} };
@@ -131,13 +119,11 @@ const StrategyEngine = {
     const lastBBLower = bb.lower[bb.lower.length - 1];
     let score = 0, reasons = [], direction = null;
     const durationObj = TA.calculateDuration(candles);
-    
     const details = {
       price: lastClose, ema20: lastEma20, ema50: lastEma50, rsi: lastRsi,
       bbUpper: lastBBUpper, bbLower: lastBBLower,
       highest20: Math.max(...highs.slice(-20)), lowest20: Math.min(...lows.slice(-20))
     };
-    
     if (strategy === 'A') {
       if (lastClose > lastEma20 && lastEma20 > lastEma50 && lastRsi > 50 && lastRsi < 75) { score += 40; reasons.push("Tendencia alcista"); direction = 'CALL'; }
       else if (lastClose < lastEma20 && lastEma20 < lastEma50 && lastRsi < 50 && lastRsi > 25) { score += 40; reasons.push("Tendencia bajista"); direction = 'PUT'; }
@@ -151,7 +137,6 @@ const StrategyEngine = {
       if (lastClose > highest20) { score += 45; reasons.push("Ruptura alcista"); direction = 'CALL'; }
       else if (lastClose < lowest20) { score += 45; reasons.push("Ruptura bajista"); direction = 'PUT'; }
     }
-    
     if (Math.abs(lastEma20 - lastEma50) < (lastClose * 0.001)) { score -= 20; reasons.push("Lateral"); }
     score = Math.max(0, Math.min(100, score));
     return { score, reason: reasons.join(', ') || "Sin señal", direction, duration: durationObj.value, durationUnit: durationObj.unit, indicators: details, details };
@@ -213,9 +198,6 @@ const AIEngine = {
 function round2(num) { return Math.round(num * 100) / 100; }
 function timestamp() { return new Date().toLocaleTimeString('es-ES', { hour12: false }); }
 
-// ==========================================
-// GESTIÓN DE RIESGO
-// ==========================================
 class RiskManager {
   constructor(initialBalance, baseStake) {
     this.initialBalance = initialBalance;
@@ -232,7 +214,6 @@ class RiskManager {
     this.maxDailyTrades = 20;
     this.maxLossStreak = 3;
   }
-
   canTrade() {
     if (this.tradesToday >= this.maxDailyTrades) return { allowed: false, reason: "Límite 20 trades" };
     const dailyPnl = this.currentBalance - this.initialBalance;
@@ -241,10 +222,9 @@ class RiskManager {
     if (this.isPaused && Date.now() < this.pauseEndTime) {
       const mins = Math.ceil((this.pauseEndTime - Date.now()) / 60000);
       return { allowed: false, reason: `Pausa ${mins}min` };
-    } else if (this.isPaused) { this.isPaused = false; log(`[${timestamp()}] ✅ Pausa finalizada`); }
+    } else if (this.isPaused) { this.isPaused = false; }
     return { allowed: true, reason: "OK" };
   }
-
   recordTrade(isWin, profit = 0) {
     this.tradesToday++;
     this.currentBalance += profit;
@@ -254,12 +234,10 @@ class RiskManager {
       if (this.lossStreak >= this.maxLossStreak) {
         this.isPaused = true;
         this.pauseEndTime = Date.now() + 15 * 60 * 1000;
-        log(`[${timestamp()}] ⚠️ ${this.lossStreak} pérdidas. Pausa 15min.`);
       }
       this.currentStake = this.baseStake;
     }
   }
-
   updateBalance(newBalance) { this.currentBalance = newBalance; }
 }
 
@@ -268,7 +246,7 @@ class RiskManager {
 // ==========================================
 async function loadAccounts() {
   try {
-    log(`🔄 Cargando cuentas desde Deriv...`);
+    log(`🔄 Cargando cuentas...`);
     const res = await fetch(`${API_BASE}/trading/v1/options/accounts`, {
       headers: { 'Authorization': `Bearer ${DERIV_PAT}`, 'Deriv-App-ID': DERIV_APP_ID }
     });
@@ -278,9 +256,7 @@ async function loadAccounts() {
     if (data.accounts && Array.isArray(data.accounts)) accountsList = data.accounts;
     else if (data.data && Array.isArray(data.data)) accountsList = data.data;
     else if (data.authorize && data.authorize.account_list) accountsList = data.authorize.account_list;
-    
     if (accountsList.length === 0) { log(`⚠️ No se encontraron cuentas`); return false; }
-    
     state.accounts = accountsList.map(acc => ({
       id: acc.loginid || acc.account_id || acc.id,
       type: acc.account_type || acc.type || 'unknown',
@@ -362,7 +338,7 @@ function generateDiagnosticHTML() {
 }
 
 // ==========================================
-// HTML TRADING
+// HTML TRADING (CORREGIDO)
 // ==========================================
 function generateTradingHTML() {
   return `<!DOCTYPE html>
@@ -388,7 +364,8 @@ function generateTradingHTML() {
   .btn-danger { background: var(--red); color: white; }
   .btn-call { background: var(--green); color: white; font-size: 16px; padding: 15px; }
   .btn-put { background: var(--red); color: white; font-size: 16px; padding: 15px; }
-  .btn-close { background: #d29922; color: white; font-size: 10px; padding: 4px 8px; width: auto; margin: 0; }
+  .btn-close-trade { background: var(--yellow); color: #000; font-size: 10px; padding: 4px 8px; width: auto; margin: 0; border: none; border-radius: 3px; cursor: pointer; font-weight: bold; }
+  .btn-close-trade:hover { background: #e3a832; }
   .btn:disabled { background: var(--border); color: #8b949e; cursor: not-allowed; }
   .status-badge { display: inline-block; padding: 4px 10px; border-radius: 10px; font-size: 11px; font-weight: bold; }
   .status-connected { background: #1a4d2e; color: var(--green); }
@@ -412,14 +389,17 @@ function generateTradingHTML() {
   .signal-med { color: var(--yellow); }
   .signal-low { color: var(--red); }
   .trades-list { max-height: 250px; overflow-y: auto; }
-  .trade-item { display: flex; justify-content: space-between; align-items: center; padding: 6px; border-bottom: 1px solid var(--border); font-size: 11px; gap: 5px; }
+  .trade-item { display: flex; justify-content: space-between; align-items: center; padding: 8px; border-bottom: 1px solid var(--border); font-size: 11px; gap: 5px; }
   .trade-item.active { background: rgba(210, 153, 34, 0.1); border-left: 3px solid var(--yellow); }
-  .trade-item.closed { opacity: 0.6; }
+  .trade-item.closed { opacity: 0.6; background: rgba(46, 160, 67, 0.05); }
+  .trade-item.lost { opacity: 0.6; background: rgba(218, 54, 51, 0.05); }
   .pulse-dot { width: 12px; height: 12px; border-radius: 50%; background: var(--red); display: inline-block; margin-right: 8px; }
   .pulse-dot.active { background: var(--green); animation: pulse 1.5s infinite; }
   @keyframes pulse { 0%, 100% { opacity: 1; } 50% { opacity: 0.5; } }
   .trade-info { flex: 1; }
-  .trade-actions { display: flex; gap: 3px; }
+  .trade-actions { display: flex; gap: 3px; align-items: center; }
+  .profit-positive { color: var(--green); font-weight: bold; }
+  .profit-negative { color: var(--red); font-weight: bold; }
 </style>
 </head>
 <body>
@@ -466,13 +446,13 @@ function generateTradingHTML() {
         <div class="form-group">
           <label>Granularidad</label>
           <select id="granularity">
-            <optgroup label="Segundos">
+            <optgroup label="⚡ Segundos">
               <option value="30">30 segundos</option>
               <option value="60" selected>60 segundos (1 min)</option>
               <option value="120">120 segundos (2 min)</option>
               <option value="180">180 segundos (3 min)</option>
             </optgroup>
-            <optgroup label="Minutos">
+            <optgroup label="⏱️ Minutos">
               <option value="300">5 minutos</option>
               <option value="600">10 minutos</option>
               <option value="900">15 minutos</option>
@@ -496,7 +476,7 @@ function generateTradingHTML() {
           <label>Stake ($)</label>
           <input type="number" id="stake" value="0.35" min="0.35" step="0.01">
         </div>
-        <button class="btn btn-primary" onclick="updateConfig()">💾 Guardar</button>
+        <button class="btn btn-primary" onclick="updateConfig()">💾 Guardar y Aplicar</button>
       </div>
 
       <div class="card">
@@ -670,14 +650,13 @@ function updateUI(s) {
   document.getElementById('chartGranularity').textContent = s.botConfig ? s.botConfig.granularity + 's' : '60s';
   document.getElementById('chartSymbol').textContent = s.botConfig ? s.botConfig.symbol : 'R_75';
 
-  // ✅ Actualizar lista de trades manuales
   updateManualTradesList(s.manualTrades || []);
 }
 
 function updateManualTradesList(trades) {
   const list = document.getElementById('tradesList');
-  const activeCount = trades.filter(t => !t.closed).length;
-  document.getElementById('activeTradesCount').textContent = activeCount;
+  const activeTrades = trades.filter(t => !t.closed);
+  document.getElementById('activeTradesCount').textContent = activeTrades.length;
   
   if (trades.length === 0) {
     list.innerHTML = '<div style="text-align: center; color: #8b949e; padding: 10px;">Sin operaciones</div>';
@@ -685,21 +664,49 @@ function updateManualTradesList(trades) {
   }
   
   list.innerHTML = trades.map(t => {
-    const statusClass = t.closed ? 'closed' : 'active';
-    const statusText = t.closed ? (t.profit > 0 ? '✅ Ganada' : '❌ Perdida') : '⏳ Activa';
-    const profitText = t.closed ? '$' + (t.profit || 0).toFixed(2) : '...';
-    const closeBtn = t.closed ? '' : '<button class="btn btn-close" onclick="closeManualTrade(\\'' + t.contractId + '\\')">Cerrar</button>';
+    let statusClass = 'active';
+    let statusText = '⏳ Activa';
+    let profitText = t.currentProfit !== undefined ? '$' + t.currentProfit.toFixed(2) : '...';
+    let profitClass = '';
+    let closeBtn = '';
+    
+    if (t.closed) {
+      if (t.profit > 0) {
+        statusClass = 'closed';
+        statusText = '✅ Ganada';
+        profitClass = 'profit-positive';
+      } else {
+        statusClass = 'lost';
+        statusText = '❌ Perdida';
+        profitClass = 'profit-negative';
+      }
+      profitText = '$' + (t.profit || 0).toFixed(2);
+    } else {
+      if (t.currentProfit !== undefined) {
+        profitClass = t.currentProfit >= 0 ? 'profit-positive' : 'profit-negative';
+      }
+      closeBtn = '<button class="btn-close-trade" data-contractid="' + t.contractId + '">Cerrar</button>';
+    }
+    
     return '<div class="trade-item ' + statusClass + '">' +
       '<div class="trade-info">' +
-        '<div><b>' + t.direction + '</b> $' + t.stake.toFixed(2) + '</div>' +
+        '<div><b>' + t.direction + '</b> $' + t.stake.toFixed(2) + ' | ' + t.duration + 's</div>' +
         '<div style="font-size: 10px; color: #8b949e;">' + t.time + ' | ' + statusText + '</div>' +
       '</div>' +
       '<div style="text-align: right;">' +
-        '<div style="font-weight: bold;">' + profitText + '</div>' +
+        '<div class="' + profitClass + '">' + profitText + '</div>' +
         '<div class="trade-actions">' + closeBtn + '</div>' +
       '</div>' +
     '</div>';
   }).join('');
+  
+  // ✅ Agregar listeners a los botones cerrar
+  document.querySelectorAll('.btn-close-trade').forEach(btn => {
+    btn.addEventListener('click', function() {
+      const contractId = this.getAttribute('data-contractid');
+      closeManualTrade(contractId);
+    });
+  });
 }
 
 function updateChart(s) {
@@ -792,7 +799,6 @@ function manualTrade(direction) {
   log('💼 Trade manual: ' + direction + ' $' + stake + ' ' + granularity + 's', 'trade');
 }
 
-// ✅ NUEVO: Cerrar trade manual
 function closeManualTrade(contractId) {
   if (!confirm('¿Cerrar operación ' + contractId + '?')) return;
   log('🔒 Cerrando trade: ' + contractId, 'trade');
@@ -828,8 +834,25 @@ wss.on('connection', async (ws) => {
         await connectToDeriv(data.account_id);
       } 
       else if (data.type === 'UPDATE_CONFIG') {
+        const oldGranularity = state.botConfig.granularity;
+        const oldSymbol = state.botConfig.symbol;
         state.botConfig = { ...state.botConfig, ...data.config };
         log(`⚙️ Config: ${state.botConfig.strategy} | ${state.botConfig.granularity}s | Umbral ${state.botConfig.threshold}`);
+        
+        // ✅ Si cambió granularidad o símbolo, re-solicitar velas
+        if ((state.botConfig.granularity !== oldGranularity || state.botConfig.symbol !== oldSymbol) && 
+            state.derivWs && state.derivWs.readyState === WebSocket.OPEN) {
+          log(`🔄 Re-solicitando velas: ${state.botConfig.symbol} (${state.botConfig.granularity}s)`);
+          state.candles = [];
+          state.chartData = { labels: [], prices: [], ema20: [], ema50: [], bbUpper: [], bbLower: [] };
+          state.candleSubscriptionId = null;
+          
+          state.derivWs.send(JSON.stringify({
+            ticks_history: state.botConfig.symbol, adjust_start_time: 1, count: 100, end: 'latest',
+            style: 'candles', granularity: state.botConfig.granularity, subscribe: 1
+          }));
+        }
+        
         broadcast({ type: 'STATE_UPDATE', state: getPublicState() });
       }
       else if (data.type === 'START_BOT') {
@@ -955,12 +978,16 @@ function handleDerivData(data) {
   if (data.msg_type === 'balance' && state.riskManager) {
     state.riskManager.updateBalance(parseFloat(data.balance.balance));
   }
+  if (data.msg_type === 'subscription') {
+    state.candleSubscriptionId = data.subscription.id;
+    log(`📡 Suscripción velas: ${data.subscription.id}`);
+  }
   if (data.msg_type === 'candles' && Array.isArray(data.candles)) {
     state.candles = data.candles.map(c => ({ time: c.epoch, open: +c.open, high: +c.high, low: +c.low, close: +c.close }));
     if (state.candles.length > 100) state.candles = state.candles.slice(-100);
     if (state.candles.length > 0) state.lastPrice = state.candles[state.candles.length - 1].close;
     updateChartData();
-    log(`📊 Histórico: ${state.candles.length} velas`);
+    log(`📊 Histórico: ${state.candles.length} velas (${state.botConfig.granularity}s)`);
   }
   if (data.msg_type === 'ohlc') {
     const ohlc = data.ohlc;
@@ -998,8 +1025,7 @@ function handleDerivData(data) {
     const contractId = data.buy.contract_id;
     log(`💼 Operación: ${contractId}`);
     
-    // ✅ Si es trade manual, agregarlo a la lista
-    const manualTrade = state.manualTrades.find(t => t.pending && t.stake === parseFloat(data.buy.buy_price));
+    const manualTrade = state.manualTrades.find(t => t.pending);
     if (manualTrade) {
       manualTrade.contractId = contractId;
       manualTrade.pending = false;
@@ -1039,7 +1065,6 @@ function handleDerivData(data) {
         state.riskManager.recordTrade(isWin, profit);
       }
       
-      // ✅ Actualizar trade manual si existe
       const trade = state.manualTrades.find(t => t.contractId === contractId);
       if (trade && !trade.closed) {
         trade.closed = true;
@@ -1050,7 +1075,6 @@ function handleDerivData(data) {
       log(`${isWin ? '✅' : '❌'} Trade ${isWin ? 'GANADO' : 'PERDIDO'}: $${profit.toFixed(2)} (${contractId})`);
       broadcast({ type: 'STATE_UPDATE', state: getPublicState() });
     } else {
-      // ✅ Actualizar precio actual de trades manuales activos
       const contractId = contract.contract_id;
       const trade = state.manualTrades.find(t => t.contractId === contractId);
       if (trade && !trade.closed) {
@@ -1062,13 +1086,11 @@ function handleDerivData(data) {
   broadcast({ type: 'STATE_UPDATE', state: getPublicState() });
 }
 
-// ==========================================
-// CERRAR TRADE MANUAL
-// ==========================================
 function closeManualTrade(contractId) {
   const trade = state.manualTrades.find(t => t.contractId === contractId);
   if (!trade) {
     log(`❌ Trade no encontrado: ${contractId}`);
+    broadcast({ type: 'STATE_UPDATE', state: getPublicState(), message: '❌ Trade no encontrado' });
     return;
   }
   if (trade.closed) {
@@ -1077,16 +1099,15 @@ function closeManualTrade(contractId) {
   }
   if (!state.derivWs || state.derivWs.readyState !== WebSocket.OPEN) {
     log(`❌ No hay conexión con Deriv`);
+    broadcast({ type: 'STATE_UPDATE', state: getPublicState(), message: '❌ Sin conexión' });
     return;
   }
   
   log(`🔒 Cerrando trade: ${contractId}`);
   state.derivWs.send(JSON.stringify({ sell: contractId, price: 0 }));
+  broadcast({ type: 'STATE_UPDATE', state: getPublicState(), message: '🔒 Cerrando...' });
 }
 
-// ==========================================
-// ACTUALIZAR GRÁFICO
-// ==========================================
 function updateChartData() {
   if (state.candles.length === 0) return;
   
@@ -1095,7 +1116,7 @@ function updateChartData() {
   const ema50 = TA.ema(closes, 50);
   const bb = TA.bollinger(closes, 20, 2);
   
-  state.chartData.labels = state.candles.map(c => new Date(c.time * 1000).toLocaleTimeString('es-ES', { hour: '2-digit', minute: '2-digit' }));
+  state.chartData.labels = state.candles.map(c => new Date(c.time * 1000).toLocaleTimeString('es-ES', { hour: '2-digit', minute: '2-digit', second: state.botConfig.granularity < 60 ? '2-digit' : undefined }));
   state.chartData.prices = closes;
   state.chartData.ema20 = ema20;
   state.chartData.ema50 = ema50;
@@ -1105,9 +1126,6 @@ function updateChartData() {
   broadcast({ type: 'STATE_UPDATE', state: getPublicState() });
 }
 
-// ==========================================
-// CICLO DE ANÁLISIS
-// ==========================================
 let analysisInterval = null;
 function startAnalysisLoop() {
   if (analysisInterval) clearInterval(analysisInterval);
@@ -1159,7 +1177,6 @@ function executeTrade(direction, duration, durationUnit, stakeOverride = null, i
   
   log(`📤 Enviando: ${direction} $${stake} ${duration}${durationUnit}`);
   
-  // ✅ Si es trade manual, registrarlo como pendiente
   if (isManual) {
     state.manualTradeCounter++;
     state.manualTrades.unshift({
