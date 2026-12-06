@@ -28,7 +28,9 @@ const state = {
   manualTrades: [],
   manualTradeCounter: 0,
   subscriptionId: null,
-  isFetchingCandles: false // ✅ Nuevo: indica si está cargando velas
+  isFetchingCandles: false,
+  lastReconnectTime: null, // ✅ NUEVO: tracking de reconexiones
+  reconnectCount: 0 // ✅ NUEVO: contador de reconexiones
 };
 
 function log(msg, type = 'info') {
@@ -345,7 +347,7 @@ function generateDiagnosticHTML() {
     : '<div style="color: #d29922;">No hay cuentas</div>';
   const logsHtml = s.logs.map(l => `<div style="font-family: monospace; font-size: 12px; padding: 2px 0; border-bottom: 1px solid #30363d;">${l}</div>`).join('');
 
-  return `<!DOCTYPE html><html lang="es"><head><meta charset="UTF-8"><meta http-equiv="refresh" content="5"><title>Diagnóstico</title><style>body{background:#0d1117;color:#c9d1d9;font-family:sans-serif;padding:20px;margin:0}.container{max-width:800px;margin:0 auto}h1{color:#58a6ff;border-bottom:1px solid #30363d;padding-bottom:10px}.grid{display:grid;grid-template-columns:1fr 1fr;gap:15px;margin-bottom:20px}.card{background:#161b22;border:1px solid #30363d;border-radius:6px;padding:15px}.card h3{color:#8b949e;font-size:12px;text-transform:uppercase;margin:0 0 10px 0}.stat{font-size:24px;font-weight:bold;margin-bottom:5px}.stat-label{font-size:12px;color:#8b949e}.log-box{background:#010409;border:1px solid #30363d;border-radius:6px;padding:10px;height:300px;overflow-y:auto}</style></head><body><div class="container"><h1>🔍 Diagnóstico</h1><div class="grid"><div class="card"><h3>Bot</h3><div class="stat" style="color:${statusColor}">${statusText}</div><div class="stat-label">Uptime: ${hours}h ${mins}m</div></div><div class="card"><h3>Deriv</h3><div class="stat" style="color:${isDerivConnected ? '#2ea043' : '#da3633'}">${derivStatus}</div><div class="stat-label">Cuenta: ${s.currentAccountId || 'Ninguna'}</div></div><div class="card"><h3>Análisis</h3><div class="stat" style="color:${lastAnalysisSecs < 15 ? '#2ea043' : '#d29922'}">${lastAnalysisSecs < 15 ? '✅ Normal' : '⚠️ Detenido'}</div><div class="stat-label">Último: ${lastAnalysisSecs}s | Total: ${s.analysisCount}</div></div><div class="card"><h3>Mercado</h3><div class="stat">${s.lastPrice.toFixed(4)}</div><div class="stat-label">Velas: ${s.candles.length} | Ticks: ${s.tickCount}</div></div></div><div class="card" style="margin-bottom:20px"><h3>Cuentas (${s.accounts.length})</h3><div>${accountsHtml}</div></div><div class="card" style="margin-bottom:20px"><h3>Config</h3><div style="display:flex;gap:20px;font-size:14px;flex-wrap:wrap"><span>Strat: <b>${s.botConfig.strategy}</b></span><span>Umbral: <b>${s.botConfig.threshold}</b></span><span>Activo: <b>${s.botConfig.symbol}</b></span><span>Gran: <b>${s.botConfig.granularity}s</b></span><span>Modo: <b>${s.botConfig.mode.toUpperCase()}</b></span></div></div><div class="card"><h3>Logs</h3><div class="log-box">${logsHtml || '<div style="color:#8b949e">Sin logs</div>'}</div></div></div></body></html>`;
+  return `<!DOCTYPE html><html lang="es"><head><meta charset="UTF-8"><meta http-equiv="refresh" content="5"><title>Diagnóstico</title><style>body{background:#0d1117;color:#c9d1d9;font-family:sans-serif;padding:20px;margin:0}.container{max-width:800px;margin:0 auto}h1{color:#58a6ff;border-bottom:1px solid #30363d;padding-bottom:10px}.grid{display:grid;grid-template-columns:1fr 1fr;gap:15px;margin-bottom:20px}.card{background:#161b22;border:1px solid #30363d;border-radius:6px;padding:15px}.card h3{color:#8b949e;font-size:12px;text-transform:uppercase;margin:0 0 10px 0}.stat{font-size:24px;font-weight:bold;margin-bottom:5px}.stat-label{font-size:12px;color:#8b949e}.log-box{background:#010409;border:1px solid #30363d;border-radius:6px;padding:10px;height:300px;overflow-y:auto}</style></head><body><div class="container"><h1>🔍 Diagnóstico</h1><div class="grid"><div class="card"><h3>Bot</h3><div class="stat" style="color:${statusColor}">${statusText}</div><div class="stat-label">Uptime: ${hours}h ${mins}m</div></div><div class="card"><h3>Deriv</h3><div class="stat" style="color:${isDerivConnected ? '#2ea043' : '#da3633'}">${derivStatus}</div><div class="stat-label">Cuenta: ${s.currentAccountId || 'Ninguna'}</div></div><div class="card"><h3>Análisis</h3><div class="stat" style="color:${lastAnalysisSecs < 15 ? '#2ea043' : '#d29922'}">${lastAnalysisSecs < 15 ? '✅ Normal' : '⚠️ Detenido'}</div><div class="stat-label">Último: ${lastAnalysisSecs}s | Total: ${s.analysisCount}</div></div><div class="card"><h3>Mercado</h3><div class="stat">${s.lastPrice.toFixed(4)}</div><div class="stat-label">Velas: ${s.candles.length} | Ticks: ${s.tickCount}</div></div></div><div class="card" style="margin-bottom:20px"><h3>Cuentas (${s.accounts.length})</h3><div>${accountsHtml}</div></div><div class="card" style="margin-bottom:20px"><h3>Config</h3><div style="display:flex;gap:20px;font-size:14px;flex-wrap:wrap"><span>Strat: <b>${s.botConfig.strategy}</b></span><span>Umbral: <b>${s.botConfig.threshold}</b></span><span>Activo: <b>${s.botConfig.symbol}</b></span><span>Gran: <b>${s.botConfig.granularity}s</b></span><span>Modo: <b>${s.botConfig.mode.toUpperCase()}</b></span><span>Reconexiones: <b>${s.reconnectCount}</b></span></div></div><div class="card"><h3>Logs</h3><div class="log-box">${logsHtml || '<div style="color:#8b949e">Sin logs</div>'}</div></div></div></body></html>`;
 }
 
 // ==========================================
@@ -424,8 +426,9 @@ function generateTradingHTML() {
   .config-feedback.loading { background: rgba(210, 153, 34, 0.2); border: 1px solid var(--yellow); color: var(--yellow); display: block; }
   .config-feedback.error { background: rgba(218, 54, 51, 0.2); border: 1px solid var(--red); color: var(--red); display: block; }
   @keyframes fadeIn { from { opacity: 0; transform: translateY(-5px); } to { opacity: 1; transform: translateY(0); } }
-  .change-indicator { display: inline-block; width: 6px; height: 6px; border-radius: 50%; background: var(--yellow); margin-left: 5px; animation: blink 1s infinite; }
-  @keyframes blink { 0%, 100% { opacity: 1; } 50% { opacity: 0.3; } }
+  .warning-banner { background: rgba(218, 54, 51, 0.2); border: 1px solid var(--red); color: var(--red); padding: 8px; border-radius: 4px; margin-bottom: 10px; font-size: 11px; text-align: center; display: none; }
+  .warning-banner.show { display: block; }
+  .reconnect-indicator { font-size: 10px; color: #8b949e; margin-top: 5px; text-align: center; }
 </style>
 </head>
 <body>
@@ -446,10 +449,12 @@ function generateTradingHTML() {
           <button class="btn" style="background: #58a6ff; color: white;" onclick="reloadAccounts()">🔄 Recargar</button>
         </div>
         <div id="accountStatus" style="font-size: 10px; color: #8b949e; margin-top: 5px; text-align: center;"></div>
+        <div id="reconnectIndicator" class="reconnect-indicator"></div>
       </div>
 
       <div class="card">
         <h3>⚙️ Configuración</h3>
+        <div id="modeWarning" class="warning-banner">⚠️ MODO REAL ACTIVO - Opera con dinero real</div>
         <div class="form-group">
           <label>Estrategia</label>
           <select id="strategy">
@@ -574,6 +579,9 @@ function generateTradingHTML() {
           <div style="margin-bottom: 5px;">BB Sup: <b id="indBBUp">---</b></div>
           <div style="margin-bottom: 5px;">BB Inf: <b id="indBBDown">---</b></div>
           <div style="margin-bottom: 5px;">Precio: <b id="indPrice">---</b></div>
+          <div style="margin-bottom: 5px; margin-top: 10px; padding-top: 5px; border-top: 1px solid var(--border); font-size: 10px; color: #8b949e;">
+            Reconexiones: <b id="reconnectCountDisplay">0</b>
+          </div>
         </div>
       </div>
 
@@ -656,7 +664,7 @@ function handleServerMessage(data) {
   }
 }
 
-// ✅ NUEVA FUNCIÓN: Sincronizar formulario con config del servidor
+// ✅ FUNCIÓN CLAVE: Sincronizar formulario Y títulos con config del servidor
 function syncFormWithConfig(config) {
   if (!config) return;
   
@@ -667,27 +675,50 @@ function syncFormWithConfig(config) {
   const modeSelect = document.getElementById('mode');
   const stakeInput = document.getElementById('stake');
   
-  // ✅ Solo actualizar si el valor es diferente (evita resetear selección del usuario)
+  // ✅ Actualizar selects e inputs
+  let changed = false;
   if (strategySelect.value !== config.strategy) {
     strategySelect.value = config.strategy;
-    log('📋 Estrategia actualizada: ' + config.strategy, 'info');
+    changed = true;
   }
   if (symbolSelect.value !== config.symbol) {
     symbolSelect.value = config.symbol;
-    log('📋 Símbolo actualizado: ' + config.symbol, 'info');
+    changed = true;
   }
   if (granularitySelect.value !== String(config.granularity)) {
     granularitySelect.value = String(config.granularity);
-    log('📋 Granularidad actualizada: ' + config.granularity + 's', 'info');
+    changed = true;
   }
   if (thresholdInput.value !== String(config.threshold)) {
     thresholdInput.value = config.threshold;
+    changed = true;
   }
   if (modeSelect.value !== config.mode) {
     modeSelect.value = config.mode;
+    changed = true;
   }
   if (stakeInput.value !== String(config.stake)) {
     stakeInput.value = config.stake;
+    changed = true;
+  }
+  
+  // ✅ Actualizar TODOS los títulos e indicadores visuales
+  document.getElementById('chartSymbol').textContent = config.symbol;
+  document.getElementById('chartGranularity').textContent = config.granularity + 's';
+  document.getElementById('activeStrategyDisplay').textContent = config.strategy;
+  document.getElementById('manualStake').textContent = config.stake;
+  document.getElementById('manualGranularity').textContent = config.granularity;
+  
+  // ✅ Mostrar/ocultar advertencia de modo Real
+  const modeWarning = document.getElementById('modeWarning');
+  if (config.mode === 'live') {
+    modeWarning.classList.add('show');
+  } else {
+    modeWarning.classList.remove('show');
+  }
+  
+  if (changed) {
+    log('📋 UI sincronizada: ' + config.strategy + ' | ' + config.symbol + ' | ' + config.granularity + 's', 'info');
   }
 }
 
@@ -727,11 +758,17 @@ function updateUI(s) {
     document.getElementById('wins').textContent = s.riskManager.wins;
     document.getElementById('losses').textContent = s.riskManager.losses;
   }
-  document.getElementById('manualStake').textContent = s.botConfig ? s.botConfig.stake : 0.35;
-  document.getElementById('manualGranularity').textContent = s.botConfig ? s.botConfig.granularity : 60;
-  document.getElementById('chartGranularity').textContent = s.botConfig ? s.botConfig.granularity + 's' : '60s';
-  document.getElementById('chartSymbol').textContent = s.botConfig ? s.botConfig.symbol : 'R_75';
-  document.getElementById('activeStrategyDisplay').textContent = s.botConfig ? s.botConfig.strategy : 'AI';
+  
+  // ✅ Actualizar contador de reconexiones
+  if (s.reconnectCount !== undefined) {
+    document.getElementById('reconnectCountDisplay').textContent = s.reconnectCount;
+    const reconnectIndicator = document.getElementById('reconnectIndicator');
+    if (s.reconnectCount > 0) {
+      reconnectIndicator.textContent = '⚠️ ' + s.reconnectCount + ' reconexión(es) detectada(s)';
+    } else {
+      reconnectIndicator.textContent = '';
+    }
+  }
 
   updateManualTradesList(s.manualTrades || []);
 }
@@ -809,7 +846,6 @@ function updateChart(s) {
   const chartEmptyMsg = document.getElementById('chartEmptyMsg');
   const chartLoadingMsg = document.getElementById('chartLoadingMsg');
   
-  // ✅ Mostrar loading si está buscando velas
   if (s.isFetchingCandles) {
     if (chartLoadingMsg) chartLoadingMsg.style.display = 'block';
     if (chartEmptyMsg) chartEmptyMsg.style.display = 'none';
@@ -904,7 +940,7 @@ function updateConfig() {
   };
   
   showConfigFeedback('⏳ Aplicando configuración...', 'loading');
-  log('⚙️ Enviando config: ' + config.strategy + ' | ' + config.symbol + ' | ' + config.granularity + 's', 'info');
+  log('⚙️ Enviando config: ' + config.strategy + ' | ' + config.symbol + ' | ' + config.granularity + 's | Umbral ' + config.threshold, 'info');
   
   ws.send(JSON.stringify({ type: 'UPDATE_CONFIG', config }));
 }
@@ -1010,7 +1046,7 @@ async function applyConfigChanges(newConfig) {
   const oldMode = state.botConfig.mode;
   const oldStake = state.botConfig.stake;
   
-  // ✅ Aplicar todos los cambios
+  // ✅ Aplicar todos los cambios individualmente
   if (newConfig.strategy !== undefined) state.botConfig.strategy = newConfig.strategy;
   if (newConfig.symbol !== undefined) state.botConfig.symbol = newConfig.symbol;
   if (newConfig.granularity !== undefined) state.botConfig.granularity = parseInt(newConfig.granularity);
@@ -1055,7 +1091,6 @@ async function applyConfigChanges(newConfig) {
         log(`🗑️ Suscripción anterior olvidada`);
       }
       
-      // Pequeña pausa para asegurar que el forget se procese
       await new Promise(resolve => setTimeout(resolve, 500));
       
       state.derivWs.send(JSON.stringify({
@@ -1089,6 +1124,7 @@ function getPublicState() {
     logs: state.logs,
     isDerivConnected: state.derivWs && state.derivWs.readyState === WebSocket.OPEN,
     isFetchingCandles: state.isFetchingCandles,
+    reconnectCount: state.reconnectCount,
     riskManager: state.riskManager ? {
       balance: state.riskManager.currentBalance,
       tradesToday: state.riskManager.tradesToday,
@@ -1109,7 +1145,7 @@ function broadcast(msg) {
 }
 
 // ==========================================
-// CONEXIÓN A DERIV
+// CONEXIÓN A DERIV CON RECONEXIÓN MEJORADA
 // ==========================================
 async function connectToDeriv(accountId) {
   if (state.derivWs && state.derivWs.readyState === WebSocket.OPEN) {
@@ -1149,8 +1185,10 @@ async function connectToDeriv(accountId) {
     state.derivWs.on('message', (data) => handleDerivData(JSON.parse(data.toString())));
 
     state.derivWs.on('close', () => {
-      log(`🔴 Deriv desconectado. Reconectando...`);
-      broadcast({ type: 'STATE_UPDATE', state: getPublicState() });
+      state.reconnectCount++;
+      state.lastReconnectTime = Date.now();
+      log(`🔴 Deriv desconectado. Reconexión #${state.reconnectCount}. Reconectando...`);
+      broadcast({ type: 'STATE_UPDATE', state: getPublicState(), message: `🔄 Reconexión #${state.reconnectCount}...` });
       setTimeout(() => { if (state.currentAccountId) connectToDeriv(state.currentAccountId); }, 5000);
     });
 
