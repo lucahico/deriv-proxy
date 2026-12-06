@@ -7,9 +7,6 @@ const API_BASE = "https://api.derivws.com";
 
 const PORT = process.env.PORT || 8080;
 
-// ==========================================
-// ESTADO GLOBAL
-// ==========================================
 const state = {
   derivWs: null,
   currentAccountId: null,
@@ -26,19 +23,12 @@ const state = {
   accounts: [],
   logs: [],
   connectedClients: [],
-  chartData: {
-    labels: [],
-    prices: [],
-    ema20: [],
-    ema50: [],
-    bbUpper: [],
-    bbLower: []
-  },
+  chartData: { labels: [], prices: [], ema20: [], ema50: [], bbUpper: [], bbLower: [] },
   lastEval: null,
   manualTrades: [],
   manualTradeCounter: 0,
   subscriptionId: null,
-  pendingConfig: null // ✅ Configuración pendiente de aplicar
+  isFetchingCandles: false // ✅ Nuevo: indica si está cargando velas
 };
 
 function log(msg, type = 'info') {
@@ -380,9 +370,12 @@ function generateTradingHTML() {
   .form-group { margin-bottom: 10px; }
   .form-group label { display: block; color: #8b949e; margin-bottom: 3px; font-size: 11px; }
   select, input { width: 100%; background: var(--bg); color: var(--text); border: 1px solid var(--border); padding: 6px; border-radius: 4px; }
-  .btn { width: 100%; padding: 10px; border: none; border-radius: 4px; cursor: pointer; font-weight: bold; margin-top: 5px; }
+  select:focus, input:focus { outline: none; border-color: var(--blue); }
+  .btn { width: 100%; padding: 10px; border: none; border-radius: 4px; cursor: pointer; font-weight: bold; margin-top: 5px; transition: all 0.2s; }
   .btn-primary { background: var(--green); color: white; }
+  .btn-primary:hover { background: #3fb950; }
   .btn-danger { background: var(--red); color: white; }
+  .btn-danger:hover { background: #f85149; }
   .btn-call { background: var(--green); color: white; font-size: 16px; padding: 15px; }
   .btn-put { background: var(--red); color: white; font-size: 16px; padding: 15px; }
   .btn-close-trade { background: #d29922; color: white; font-size: 10px; padding: 4px 8px; border: none; border-radius: 3px; cursor: pointer; }
@@ -391,8 +384,11 @@ function generateTradingHTML() {
   .status-badge { display: inline-block; padding: 4px 10px; border-radius: 10px; font-size: 11px; font-weight: bold; }
   .status-connected { background: #1a4d2e; color: var(--green); }
   .status-disconnected { background: #4d1a1a; color: var(--red); }
-  .chart-container { position: relative; height: 400px; width: 100%; margin-bottom: 15px; }
-  .chart-empty { position: absolute; top: 50%; left: 50%; transform: translate(-50%, -50%); color: #8b949e; font-size: 14px; text-align: center; }
+  .chart-container { position: relative; height: 400px; width: 100%; margin-bottom: 15px; background: var(--bg); border-radius: 4px; }
+  .chart-empty { position: absolute; top: 50%; left: 50%; transform: translate(-50%, -50%); color: #8b949e; font-size: 14px; text-align: center; z-index: 10; }
+  .chart-loading { position: absolute; top: 50%; left: 50%; transform: translate(-50%, -50%); color: var(--yellow); font-size: 14px; text-align: center; z-index: 10; display: none; }
+  .spinner { display: inline-block; width: 20px; height: 20px; border: 3px solid var(--border); border-top: 3px solid var(--yellow); border-radius: 50%; animation: spin 1s linear infinite; vertical-align: middle; margin-right: 8px; }
+  @keyframes spin { 0% { transform: rotate(0deg); } 100% { transform: rotate(360deg); } }
   .log-container { height: 300px; overflow-y: auto; background: #010409; padding: 10px; border-radius: 4px; font-family: monospace; font-size: 11px; }
   .log-entry { margin-bottom: 3px; padding-left: 5px; border-left: 2px solid var(--border); }
   .log-info { border-color: var(--blue); color: var(--blue); }
@@ -423,8 +419,13 @@ function generateTradingHTML() {
   .trade-actions { display: flex; gap: 3px; align-items: center; }
   .profit-positive { color: var(--green); font-weight: bold; }
   .profit-negative { color: var(--red); font-weight: bold; }
-  .config-applied { background: rgba(46, 160, 67, 0.2); border: 1px solid var(--green); padding: 8px; border-radius: 4px; margin-top: 10px; font-size: 11px; color: var(--green); text-align: center; display: none; }
-  .config-pending { background: rgba(210, 153, 34, 0.2); border: 1px solid var(--yellow); padding: 8px; border-radius: 4px; margin-top: 10px; font-size: 11px; color: var(--yellow); text-align: center; display: none; }
+  .config-feedback { padding: 8px; border-radius: 4px; margin-top: 10px; font-size: 11px; text-align: center; display: none; animation: fadeIn 0.3s; }
+  .config-feedback.success { background: rgba(46, 160, 67, 0.2); border: 1px solid var(--green); color: var(--green); display: block; }
+  .config-feedback.loading { background: rgba(210, 153, 34, 0.2); border: 1px solid var(--yellow); color: var(--yellow); display: block; }
+  .config-feedback.error { background: rgba(218, 54, 51, 0.2); border: 1px solid var(--red); color: var(--red); display: block; }
+  @keyframes fadeIn { from { opacity: 0; transform: translateY(-5px); } to { opacity: 1; transform: translateY(0); } }
+  .change-indicator { display: inline-block; width: 6px; height: 6px; border-radius: 50%; background: var(--yellow); margin-left: 5px; animation: blink 1s infinite; }
+  @keyframes blink { 0%, 100% { opacity: 1; } 50% { opacity: 0.3; } }
 </style>
 </head>
 <body>
@@ -502,8 +503,7 @@ function generateTradingHTML() {
           <input type="number" id="stake" value="0.35" min="0.35" step="0.01">
         </div>
         <button class="btn btn-primary" onclick="updateConfig()">💾 Guardar y Aplicar</button>
-        <div id="configApplied" class="config-applied">✅ Configuración aplicada</div>
-        <div id="configPending" class="config-pending">⏳ Se aplicará al conectar cuenta</div>
+        <div id="configFeedback" class="config-feedback"></div>
       </div>
 
       <div class="card">
@@ -528,6 +528,7 @@ function generateTradingHTML() {
         <div class="chart-container">
           <canvas id="mainChart"></canvas>
           <div id="chartEmptyMsg" class="chart-empty">⏳ Esperando datos del mercado...</div>
+          <div id="chartLoadingMsg" class="chart-loading"><span class="spinner"></span>Cargando velas...</div>
         </div>
       </div>
 
@@ -566,15 +567,13 @@ function generateTradingHTML() {
       <div class="card">
         <h3>📈 Indicadores</h3>
         <div style="font-size: 11px;">
+          <div style="margin-bottom: 5px;">Estrategia: <b id="activeStrategyDisplay">AI</b></div>
           <div style="margin-bottom: 5px;">EMA 20: <b id="indEMA20">---</b></div>
           <div style="margin-bottom: 5px;">EMA 50: <b id="indEMA50">---</b></div>
           <div style="margin-bottom: 5px;">RSI: <b id="indRSI">---</b></div>
           <div style="margin-bottom: 5px;">BB Sup: <b id="indBBUp">---</b></div>
           <div style="margin-bottom: 5px;">BB Inf: <b id="indBBDown">---</b></div>
           <div style="margin-bottom: 5px;">Precio: <b id="indPrice">---</b></div>
-          <div style="margin-bottom: 5px; margin-top: 10px; padding-top: 5px; border-top: 1px solid var(--border);">
-            Estrategia: <b id="activeStrategyDisplay">AI</b>
-          </div>
         </div>
       </div>
 
@@ -590,6 +589,7 @@ function generateTradingHTML() {
 const SERVER_URL = window.location.origin.replace('http', 'ws');
 let ws = null;
 let chart = null;
+let configFeedbackTimeout = null;
 
 function log(msg, type = 'info') {
   const container = document.getElementById('logContainer');
@@ -599,6 +599,19 @@ function log(msg, type = 'info') {
   container.appendChild(div);
   container.scrollTop = container.scrollHeight;
   while (container.children.length > 100) container.removeChild(container.firstChild);
+}
+
+function showConfigFeedback(message, type = 'success') {
+  const el = document.getElementById('configFeedback');
+  el.textContent = message;
+  el.className = 'config-feedback ' + type;
+  if (configFeedbackTimeout) clearTimeout(configFeedbackTimeout);
+  if (type !== 'loading') {
+    configFeedbackTimeout = setTimeout(() => {
+      el.className = 'config-feedback';
+      el.style.display = 'none';
+    }, 4000);
+  }
 }
 
 function connect() {
@@ -630,6 +643,7 @@ function connect() {
 function handleServerMessage(data) {
   if (data.type === 'STATE_UPDATE') {
     const s = data.state;
+    syncFormWithConfig(s.botConfig);
     updateUI(s);
     updateChart(s);
     if (data.message) {
@@ -639,6 +653,41 @@ function handleServerMessage(data) {
         setTimeout(() => { statusEl.textContent = ''; }, 5000);
       }
     }
+  }
+}
+
+// ✅ NUEVA FUNCIÓN: Sincronizar formulario con config del servidor
+function syncFormWithConfig(config) {
+  if (!config) return;
+  
+  const strategySelect = document.getElementById('strategy');
+  const symbolSelect = document.getElementById('symbol');
+  const granularitySelect = document.getElementById('granularity');
+  const thresholdInput = document.getElementById('threshold');
+  const modeSelect = document.getElementById('mode');
+  const stakeInput = document.getElementById('stake');
+  
+  // ✅ Solo actualizar si el valor es diferente (evita resetear selección del usuario)
+  if (strategySelect.value !== config.strategy) {
+    strategySelect.value = config.strategy;
+    log('📋 Estrategia actualizada: ' + config.strategy, 'info');
+  }
+  if (symbolSelect.value !== config.symbol) {
+    symbolSelect.value = config.symbol;
+    log('📋 Símbolo actualizado: ' + config.symbol, 'info');
+  }
+  if (granularitySelect.value !== String(config.granularity)) {
+    granularitySelect.value = String(config.granularity);
+    log('📋 Granularidad actualizada: ' + config.granularity + 's', 'info');
+  }
+  if (thresholdInput.value !== String(config.threshold)) {
+    thresholdInput.value = config.threshold;
+  }
+  if (modeSelect.value !== config.mode) {
+    modeSelect.value = config.mode;
+  }
+  if (stakeInput.value !== String(config.stake)) {
+    stakeInput.value = config.stake;
   }
 }
 
@@ -758,9 +807,17 @@ function updateManualTradesList(trades) {
 
 function updateChart(s) {
   const chartEmptyMsg = document.getElementById('chartEmptyMsg');
+  const chartLoadingMsg = document.getElementById('chartLoadingMsg');
+  
+  // ✅ Mostrar loading si está buscando velas
+  if (s.isFetchingCandles) {
+    if (chartLoadingMsg) chartLoadingMsg.style.display = 'block';
+    if (chartEmptyMsg) chartEmptyMsg.style.display = 'none';
+  } else {
+    if (chartLoadingMsg) chartLoadingMsg.style.display = 'none';
+  }
   
   if (!s.chartData || s.chartData.labels.length === 0) {
-    // ✅ Mostrar mensaje cuando no hay datos
     if (chartEmptyMsg) chartEmptyMsg.style.display = 'block';
     if (chart) {
       chart.data.labels = [];
@@ -846,17 +903,10 @@ function updateConfig() {
     stake: parseFloat(document.getElementById('stake').value)
   };
   
-  // ✅ Feedback visual inmediato
-  const appliedEl = document.getElementById('configApplied');
-  const pendingEl = document.getElementById('configPending');
+  showConfigFeedback('⏳ Aplicando configuración...', 'loading');
+  log('⚙️ Enviando config: ' + config.strategy + ' | ' + config.symbol + ' | ' + config.granularity + 's', 'info');
   
   ws.send(JSON.stringify({ type: 'UPDATE_CONFIG', config }));
-  log('⚙️ Configuración enviada: ' + config.strategy + ' | ' + config.symbol + ' | ' + config.granularity + 's | Umbral ' + config.threshold, 'info');
-  
-  // Mostrar feedback (se actualizará cuando el servidor confirme)
-  appliedEl.style.display = 'block';
-  pendingEl.style.display = 'none';
-  setTimeout(() => { appliedEl.style.display = 'none'; }, 3000);
 }
 
 function startBot() { ws.send(JSON.stringify({ type: 'START_BOT' })); }
@@ -902,16 +952,9 @@ wss.on('connection', async (ws) => {
         state.currentAccountId = data.account_id;
         log(`🎯 Cuenta: ${data.account_id}`);
         await connectToDeriv(data.account_id);
-        
-        // ✅ Aplicar configuración pendiente si existe
-        if (state.pendingConfig) {
-          log(`📋 Aplicando configuración pendiente...`);
-          await applyConfigChanges(state.pendingConfig);
-          state.pendingConfig = null;
-        }
       } 
       else if (data.type === 'UPDATE_CONFIG') {
-        log(`⚙️ Recibida nueva configuración: ${JSON.stringify(data.config)}`);
+        log(`⚙️ Recibida config: ${JSON.stringify(data.config)}`);
         await applyConfigChanges(data.config);
       }
       else if (data.type === 'START_BOT') {
@@ -953,39 +996,67 @@ wss.on('connection', async (ws) => {
   });
 });
 
-// ✅ NUEVA FUNCIÓN: Aplicar cambios de configuración
+// ✅ FUNCIÓN CLAVE: Aplicar cambios de configuración
 async function applyConfigChanges(newConfig) {
+  if (!newConfig) {
+    log(`⚠️ Configuración vacía recibida`);
+    return;
+  }
+  
   const oldGranularity = state.botConfig.granularity;
   const oldSymbol = state.botConfig.symbol;
   const oldStrategy = state.botConfig.strategy;
+  const oldThreshold = state.botConfig.threshold;
+  const oldMode = state.botConfig.mode;
+  const oldStake = state.botConfig.stake;
   
-  state.botConfig = { ...state.botConfig, ...newConfig };
+  // ✅ Aplicar todos los cambios
+  if (newConfig.strategy !== undefined) state.botConfig.strategy = newConfig.strategy;
+  if (newConfig.symbol !== undefined) state.botConfig.symbol = newConfig.symbol;
+  if (newConfig.granularity !== undefined) state.botConfig.granularity = parseInt(newConfig.granularity);
+  if (newConfig.threshold !== undefined) state.botConfig.threshold = parseInt(newConfig.threshold);
+  if (newConfig.mode !== undefined) state.botConfig.mode = newConfig.mode;
+  if (newConfig.stake !== undefined) state.botConfig.stake = parseFloat(newConfig.stake);
   
+  // ✅ Construir mensaje de cambios
   const changes = [];
-  if (newConfig.strategy && newConfig.strategy !== oldStrategy) changes.push(`Estrategia: ${oldStrategy} → ${newConfig.strategy}`);
-  if (newConfig.symbol && newConfig.symbol !== oldSymbol) changes.push(`Símbolo: ${oldSymbol} → ${newConfig.symbol}`);
-  if (newConfig.granularity && newConfig.granularity !== oldGranularity) changes.push(`Granularidad: ${oldGranularity}s → ${newConfig.granularity}s`);
-  if (newConfig.threshold) changes.push(`Umbral: ${newConfig.threshold}`);
-  if (newConfig.stake) changes.push(`Stake: $${newConfig.stake}`);
-  if (newConfig.mode) changes.push(`Modo: ${newConfig.mode.toUpperCase()}`);
+  if (state.botConfig.strategy !== oldStrategy) changes.push(`Estrategia: ${oldStrategy} → ${state.botConfig.strategy}`);
+  if (state.botConfig.symbol !== oldSymbol) changes.push(`Símbolo: ${oldSymbol} → ${state.botConfig.symbol}`);
+  if (state.botConfig.granularity !== oldGranularity) changes.push(`Granularidad: ${oldGranularity}s → ${state.botConfig.granularity}s`);
+  if (state.botConfig.threshold !== oldThreshold) changes.push(`Umbral: ${oldThreshold} → ${state.botConfig.threshold}`);
+  if (state.botConfig.mode !== oldMode) changes.push(`Modo: ${oldMode} → ${state.botConfig.mode}`);
+  if (state.botConfig.stake !== oldStake) changes.push(`Stake: $${oldStake} → $${state.botConfig.stake}`);
   
-  log(`✅ Configuración actualizada: ${changes.join(' | ')}`);
+  if (changes.length === 0) {
+    log(`ℹ️ Sin cambios en configuración`);
+    broadcast({ type: 'STATE_UPDATE', state: getPublicState(), message: 'ℹ️ Sin cambios' });
+    return;
+  }
   
-  // ✅ Si hay conexión Deriv activa y cambió símbolo/granularidad, re-solicitar velas
+  log(`✅ Config actualizada: ${changes.join(' | ')}`);
+  
+  // ✅ Si hay conexión Deriv y cambió símbolo/granularidad, re-solicitar velas
   if (state.derivWs && state.derivWs.readyState === WebSocket.OPEN) {
-    if (newConfig.symbol !== oldSymbol || newConfig.granularity !== oldGranularity) {
-      log(`🔄 Cambio de símbolo/granularidad detectado. Re-solicitando velas...`);
+    if (state.botConfig.symbol !== oldSymbol || state.botConfig.granularity !== oldGranularity) {
+      log(`🔄 Cambio de símbolo/granularidad. Re-solicitando velas...`);
       
+      state.isFetchingCandles = true;
       state.candles = [];
       state.chartData = { labels: [], prices: [], ema20: [], ema50: [], bbUpper: [], bbLower: [] };
       state.lastEval = null;
+      state.lastPrice = 0;
       
       // Olvidar suscripción anterior
       if (state.subscriptionId) {
-        state.derivWs.send(JSON.stringify({ forget: state.subscriptionId }));
+        try {
+          state.derivWs.send(JSON.stringify({ forget: state.subscriptionId }));
+        } catch (e) {}
         state.subscriptionId = null;
         log(`🗑️ Suscripción anterior olvidada`);
       }
+      
+      // Pequeña pausa para asegurar que el forget se procese
+      await new Promise(resolve => setTimeout(resolve, 500));
       
       state.derivWs.send(JSON.stringify({
         ticks_history: state.botConfig.symbol, adjust_start_time: 1, count: 100, end: 'latest',
@@ -993,13 +1064,13 @@ async function applyConfigChanges(newConfig) {
       }));
       log(`📡 Solicitando: ${state.botConfig.symbol} (${state.botConfig.granularity}s)`);
       
-      broadcast({ type: 'STATE_UPDATE', state: getPublicState(), message: `🔄 Cambiando a ${state.botConfig.symbol} (${state.botConfig.granularity}s)...` });
+      broadcast({ type: 'STATE_UPDATE', state: getPublicState(), message: `🔄 Cargando ${state.botConfig.symbol} (${state.botConfig.granularity}s)...` });
+    } else {
+      broadcast({ type: 'STATE_UPDATE', state: getPublicState(), message: `✅ ${changes[0]}` });
     }
   } else {
-    // ✅ Sin conexión Deriv, guardar como pendiente
-    log(`⚠️ Sin conexión Deriv. Configuración guardada y se aplicará al conectar.`);
-    state.pendingConfig = newConfig;
-    broadcast({ type: 'STATE_UPDATE', state: getPublicState(), message: '⏳ Configuración guardada. Se aplicará al conectar cuenta.' });
+    log(`⚠️ Sin conexión Deriv. Cambios guardados.`);
+    broadcast({ type: 'STATE_UPDATE', state: getPublicState(), message: '✅ Cambios guardados (sin conexión Deriv)' });
   }
   
   broadcast({ type: 'STATE_UPDATE', state: getPublicState() });
@@ -1017,6 +1088,7 @@ function getPublicState() {
     accounts: state.accounts,
     logs: state.logs,
     isDerivConnected: state.derivWs && state.derivWs.readyState === WebSocket.OPEN,
+    isFetchingCandles: state.isFetchingCandles,
     riskManager: state.riskManager ? {
       balance: state.riskManager.currentBalance,
       tradesToday: state.riskManager.tradesToday,
@@ -1064,6 +1136,8 @@ async function connectToDeriv(accountId) {
       state.riskManager = new RiskManager(balance, state.botConfig.stake);
       
       state.derivWs.send(JSON.stringify({ balance: 1, subscribe: 1 }));
+      
+      state.isFetchingCandles = true;
       state.derivWs.send(JSON.stringify({
         ticks_history: state.botConfig.symbol, adjust_start_time: 1, count: 100, end: 'latest',
         style: 'candles', granularity: state.botConfig.granularity, subscribe: 1
@@ -1102,6 +1176,7 @@ function handleDerivData(data) {
     state.candles = data.candles.map(c => ({ time: c.epoch, open: +c.open, high: +c.high, low: +c.low, close: +c.close }));
     if (state.candles.length > 100) state.candles = state.candles.slice(-100);
     if (state.candles.length > 0) state.lastPrice = state.candles[state.candles.length - 1].close;
+    state.isFetchingCandles = false;
     updateChartData();
     log(`📊 Histórico: ${state.candles.length} velas (${state.botConfig.granularity}s)`);
   }
@@ -1246,7 +1321,6 @@ function closeManualTrade(contractId) {
 // ==========================================
 function updateChartData() {
   if (state.candles.length === 0) {
-    // ✅ Enviar estado vacío para que el cliente muestre "Esperando datos"
     state.chartData = { labels: [], prices: [], ema20: [], ema50: [], bbUpper: [], bbLower: [] };
     broadcast({ type: 'STATE_UPDATE', state: getPublicState() });
     return;
