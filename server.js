@@ -29,8 +29,8 @@ const state = {
   manualTradeCounter: 0,
   subscriptionId: null,
   isFetchingCandles: false,
-  lastReconnectTime: null, // ✅ NUEVO: tracking de reconexiones
-  reconnectCount: 0 // ✅ NUEVO: contador de reconexiones
+  lastReconnectTime: null,
+  reconnectCount: 0
 };
 
 function log(msg, type = 'info') {
@@ -587,6 +587,10 @@ function generateTradingHTML() {
 
       <div class="card">
         <h3>📝 Log en Vivo</h3>
+        <div style="display: grid; grid-template-columns: 1fr 1fr; gap: 5px; margin-bottom: 10px;">
+          <button class="btn" style="background: #a371f7; color: white; font-size: 11px;" onclick="copyReport()">📋 Copiar Reporte</button>
+          <button class="btn" style="background: #30363d; color: white; font-size: 11px;" onclick="clearLogs()">🗑️ Limpiar Log</button>
+        </div>
         <div class="log-container" id="logContainer"></div>
       </div>
     </div>
@@ -650,6 +654,7 @@ function connect() {
 
 function handleServerMessage(data) {
   if (data.type === 'STATE_UPDATE') {
+    window.__lastState = data.state;
     const s = data.state;
     syncFormWithConfig(s.botConfig);
     updateUI(s);
@@ -664,7 +669,6 @@ function handleServerMessage(data) {
   }
 }
 
-// ✅ FUNCIÓN CLAVE: Sincronizar formulario Y títulos con config del servidor
 function syncFormWithConfig(config) {
   if (!config) return;
   
@@ -675,41 +679,20 @@ function syncFormWithConfig(config) {
   const modeSelect = document.getElementById('mode');
   const stakeInput = document.getElementById('stake');
   
-  // ✅ Actualizar selects e inputs
   let changed = false;
-  if (strategySelect.value !== config.strategy) {
-    strategySelect.value = config.strategy;
-    changed = true;
-  }
-  if (symbolSelect.value !== config.symbol) {
-    symbolSelect.value = config.symbol;
-    changed = true;
-  }
-  if (granularitySelect.value !== String(config.granularity)) {
-    granularitySelect.value = String(config.granularity);
-    changed = true;
-  }
-  if (thresholdInput.value !== String(config.threshold)) {
-    thresholdInput.value = config.threshold;
-    changed = true;
-  }
-  if (modeSelect.value !== config.mode) {
-    modeSelect.value = config.mode;
-    changed = true;
-  }
-  if (stakeInput.value !== String(config.stake)) {
-    stakeInput.value = config.stake;
-    changed = true;
-  }
+  if (strategySelect.value !== config.strategy) { strategySelect.value = config.strategy; changed = true; }
+  if (symbolSelect.value !== config.symbol) { symbolSelect.value = config.symbol; changed = true; }
+  if (granularitySelect.value !== String(config.granularity)) { granularitySelect.value = String(config.granularity); changed = true; }
+  if (thresholdInput.value !== String(config.threshold)) { thresholdInput.value = config.threshold; changed = true; }
+  if (modeSelect.value !== config.mode) { modeSelect.value = config.mode; changed = true; }
+  if (stakeInput.value !== String(config.stake)) { stakeInput.value = config.stake; changed = true; }
   
-  // ✅ Actualizar TODOS los títulos e indicadores visuales
   document.getElementById('chartSymbol').textContent = config.symbol;
   document.getElementById('chartGranularity').textContent = config.granularity + 's';
   document.getElementById('activeStrategyDisplay').textContent = config.strategy;
   document.getElementById('manualStake').textContent = config.stake;
   document.getElementById('manualGranularity').textContent = config.granularity;
   
-  // ✅ Mostrar/ocultar advertencia de modo Real
   const modeWarning = document.getElementById('modeWarning');
   if (config.mode === 'live') {
     modeWarning.classList.add('show');
@@ -759,12 +742,11 @@ function updateUI(s) {
     document.getElementById('losses').textContent = s.riskManager.losses;
   }
   
-  // ✅ Actualizar contador de reconexiones
   if (s.reconnectCount !== undefined) {
     document.getElementById('reconnectCountDisplay').textContent = s.reconnectCount;
     const reconnectIndicator = document.getElementById('reconnectIndicator');
     if (s.reconnectCount > 0) {
-      reconnectIndicator.textContent = '⚠️ ' + s.reconnectCount + ' reconexión(es) detectada(s)';
+      reconnectIndicator.textContent = '⚠️ ' + s.reconnectCount + ' reconexión(es)';
     } else {
       reconnectIndicator.textContent = '';
     }
@@ -940,7 +922,7 @@ function updateConfig() {
   };
   
   showConfigFeedback('⏳ Aplicando configuración...', 'loading');
-  log('⚙️ Enviando config: ' + config.strategy + ' | ' + config.symbol + ' | ' + config.granularity + 's | Umbral ' + config.threshold, 'info');
+  log('⚙️ Enviando config: ' + config.strategy + ' | ' + config.symbol + ' | ' + config.granularity + 's', 'info');
   
   ws.send(JSON.stringify({ type: 'UPDATE_CONFIG', config }));
 }
@@ -959,6 +941,182 @@ function closeManualTrade(contractId) {
   if (!confirm('¿Cerrar operación ' + contractId + '?')) return;
   log('🔒 Cerrando trade: ' + contractId, 'trade');
   ws.send(JSON.stringify({ type: 'CLOSE_MANUAL_TRADE', contractId }));
+}
+
+// ✅ NUEVA FUNCIÓN: Generar y copiar reporte completo
+function copyReport() {
+  const s = window.__lastState || {};
+  const botConfig = s.botConfig || {};
+  const riskManager = s.riskManager || {};
+  const chartData = s.chartData || {};
+  const manualTrades = s.manualTrades || [];
+  const logs = s.logs || [];
+  
+  const now = new Date().toLocaleString('es-ES');
+  const uptime = s.isDerivConnected ? 'Conectado' : 'Desconectado';
+  const candlesCount = chartData.labels ? chartData.labels.length : 0;
+  const lastEval = s.lastEval || {};
+  
+  const trades = riskManager.tradesToday || 0;
+  const wins = riskManager.wins || 0;
+  const losses = riskManager.losses || 0;
+  const winRate = trades > 0 ? ((wins / trades) * 100).toFixed(1) : 0;
+  
+  const activeTrades = manualTrades.filter(t => !t.closed && !t.pending);
+  const pendingTrades = manualTrades.filter(t => t.pending);
+  const closedTrades = manualTrades.filter(t => t.closed);
+  
+  const recentLogs = logs.slice(0, 15).join('\\n');
+  
+  const activeTradesText = activeTrades.length > 0 
+    ? activeTrades.map(t => '│ • ' + t.direction + ' $' + t.stake + ' | Profit: $' + (t.currentProfit?.toFixed(2) || '...') + ' | ' + t.duration + t.durationUnit).join('\\n')
+    : '│ (ninguno)';
+  
+  const report = 
+'═══════════════════════════════════════\\n' +
+'📊 REPORTE DE DIAGNÓSTICO - DERIV BOT\\n' +
+'═══════════════════════════════════════\\n' +
+'📅 Fecha: ' + now + '\\n\\n' +
+'┌─────────────────────────────────────┐\\n' +
+'│ ⚙️ CONFIGURACIÓN ACTUAL             │\\n' +
+'├─────────────────────────────────────┤\\n' +
+'│ Estrategia: ' + (botConfig.strategy || 'N/A') + '\\n' +
+'│ Símbolo: ' + (botConfig.symbol || 'N/A') + '\\n' +
+'│ Granularidad: ' + (botConfig.granularity || 'N/A') + 's\\n' +
+'│ Umbral: ' + (botConfig.threshold || 'N/A') + '\\n' +
+'│ Modo: ' + ((botConfig.mode || 'N/A').toUpperCase()) + '\\n' +
+'│ Stake: $' + (botConfig.stake || 'N/A') + '\\n' +
+'│ Bot Activo: ' + (botConfig.isRunning ? '✅ SÍ' : '❌ NO') + '\\n' +
+'└─────────────────────────────────────┘\\n\\n' +
+'┌─────────────────────────────────────┐\\n' +
+'│ 🔌 CONEXIÓN                         │\\n' +
+'├─────────────────────────────────────┤\\n' +
+'│ WebSocket: ' + uptime + '\\n' +
+'│ Cuenta: ' + (s.currentAccountId || 'Ninguna') + '\\n' +
+'│ Reconexiones: ' + (s.reconnectCount || 0) + '\\n' +
+'│ Velas recibidas: ' + candlesCount + '\\n' +
+'│ Ticks: ' + (s.tickCount || 0) + '\\n' +
+'│ Precio actual: ' + (s.lastPrice ? s.lastPrice.toFixed(4) : 'N/A') + '\\n' +
+'└─────────────────────────────────────┘\\n\\n' +
+'┌─────────────────────────────────────┐\\n' +
+'│ 📊 ESTADÍSTICAS                     │\\n' +
+'├─────────────────────────────────────┤\\n' +
+'│ Saldo: $' + (riskManager.balance ? riskManager.balance.toFixed(2) : 'N/A') + '\\n' +
+'│ Trades hoy: ' + trades + '\\n' +
+'│ Ganadas: ' + wins + '\\n' +
+'│ Perdidas: ' + losses + '\\n' +
+'│ Win Rate: ' + winRate + '%\\n' +
+'│ Racha pérdidas: ' + (riskManager.lossStreak || 0) + '\\n' +
+'│ Stake actual: $' + (riskManager.currentStake || 'N/A') + '\\n' +
+'│ Análisis realizados: ' + (s.analysisCount || 0) + '\\n' +
+'└─────────────────────────────────────┘\\n\\n' +
+'┌─────────────────────────────────────┐\\n' +
+'│ 📈 ÚLTIMO ANÁLISIS                  │\\n' +
+'├─────────────────────────────────────┤\\n' +
+'│ Score: ' + (lastEval.score ? lastEval.score.toFixed(1) : 'N/A') + '\\n' +
+'│ Dirección: ' + (lastEval.direction || 'N/A') + '\\n' +
+'│ Razón: ' + (lastEval.reason || 'N/A') + '\\n' +
+'│ EMA 20: ' + (lastEval.details?.ema20 ? lastEval.details.ema20.toFixed(2) : 'N/A') + '\\n' +
+'│ EMA 50: ' + (lastEval.details?.ema50 ? lastEval.details.ema50.toFixed(2) : 'N/A') + '\\n' +
+'│ RSI: ' + (lastEval.details?.rsi ? lastEval.details.rsi.toFixed(1) : 'N/A') + '\\n' +
+'│ BB Sup: ' + (lastEval.details?.bbUpper ? lastEval.details.bbUpper.toFixed(2) : 'N/A') + '\\n' +
+'│ BB Inf: ' + (lastEval.details?.bbLower ? lastEval.details.bbLower.toFixed(2) : 'N/A') + '\\n' +
+'└─────────────────────────────────────┘\\n\\n' +
+'┌─────────────────────────────────────┐\\n' +
+'│ 💼 TRADES MANUALES                  │\\n' +
+'├─────────────────────────────────────┤\\n' +
+'│ Activos: ' + activeTrades.length + '\\n' +
+'│ Pendientes: ' + pendingTrades.length + '\\n' +
+'│ Cerrados: ' + closedTrades.length + '\\n' +
+'│ Total: ' + manualTrades.length + '\\n' +
+activeTradesText + '\\n' +
+'└─────────────────────────────────────┘\\n\\n' +
+'┌─────────────────────────────────────┐\\n' +
+'│ 📝 ÚLTIMOS 15 LOGS                  │\\n' +
+'├─────────────────────────────────────┤\\n' +
+(recentLogs || 'Sin logs') + '\\n' +
+'└─────────────────────────────────────┘\\n\\n' +
+'═══════════════════════════════════════\\n' +
+'⚠️ PROBLEMAS DETECTADOS:\\n' +
+'═══════════════════════════════════════\\n' +
+generateIssuesReport(s, botConfig, riskManager) + '\\n\\n' +
+'═══════════════════════════════════════';
+
+  navigator.clipboard.writeText(report).then(() => {
+    log('📋 Reporte copiado al portapapeles', 'success');
+    alert('✅ Reporte copiado. Pégalo en el chat para que te lo analice.');
+  }).catch(err => {
+    const textarea = document.createElement('textarea');
+    textarea.value = report;
+    document.body.appendChild(textarea);
+    textarea.select();
+    document.execCommand('copy');
+    document.body.removeChild(textarea);
+    log('📋 Reporte copiado (fallback)', 'success');
+    alert('✅ Reporte copiado. Pégalo en el chat.');
+  });
+}
+
+function generateIssuesReport(s, botConfig, riskManager) {
+  const issues = [];
+  
+  if (botConfig.mode === 'live' && (riskManager.tradesToday || 0) < 10) {
+    issues.push('⚠️ MODO REAL con pocos trades. Considera volver a Simulación.');
+  }
+  
+  if ((s.reconnectCount || 0) > 3) {
+    issues.push('⚠️ ' + s.reconnectCount + ' reconexiones detectadas. Conexión inestable.');
+  }
+  
+  if (!s.isDerivConnected) {
+    issues.push('❌ Sin conexión con Deriv. El bot no puede operar.');
+  }
+  
+  if ((s.chartData?.labels?.length || 0) < 50) {
+    issues.push('⚠️ Menos de 50 velas. El análisis no es confiable.');
+  }
+  
+  const trades = riskManager.tradesToday || 0;
+  const wins = riskManager.wins || 0;
+  if (trades >= 5 && (wins / trades) < 0.4) {
+    issues.push('⚠️ Win rate bajo: ' + ((wins/trades)*100).toFixed(0) + '%. Considera subir el umbral.');
+  }
+  
+  if ((riskManager.lossStreak || 0) >= 2) {
+    issues.push('⚠️ Racha de ' + riskManager.lossStreak + ' pérdidas. Pausa automática activada.');
+  }
+  
+  if (!botConfig.isRunning) {
+    issues.push('ℹ️ El bot está detenido. No está analizando el mercado.');
+  }
+  
+  if (botConfig.threshold < 50) {
+    issues.push('⚠️ Umbral muy bajo (<50). Genera señales débiles.');
+  }
+  
+  const pendingTrades = (s.manualTrades || []).filter(t => t.pending);
+  if (pendingTrades.length > 0) {
+    issues.push('⚠️ ' + pendingTrades.length + ' trade(s) pendiente(s) sin confirmar.');
+  }
+  
+  if (s.lastAnalysisTime) {
+    const secsSince = Math.floor((Date.now() - s.lastAnalysisTime) / 1000);
+    if (secsSince > 30 && botConfig.isRunning) {
+      issues.push('⚠️ Último análisis hace ' + secsSince + 's. Posible problema.');
+    }
+  }
+  
+  if (issues.length === 0) {
+    return '✅ No se detectaron problemas evidentes.';
+  }
+  
+  return issues.join('\\n');
+}
+
+function clearLogs() {
+  const container = document.getElementById('logContainer');
+  container.innerHTML = '';
+  log('🗑️ Log limpiado', 'info');
 }
 
 window.onload = () => { log("🚀 Panel iniciado", 'info'); connect(); };
@@ -1032,7 +1190,6 @@ wss.on('connection', async (ws) => {
   });
 });
 
-// ✅ FUNCIÓN CLAVE: Aplicar cambios de configuración
 async function applyConfigChanges(newConfig) {
   if (!newConfig) {
     log(`⚠️ Configuración vacía recibida`);
@@ -1046,7 +1203,6 @@ async function applyConfigChanges(newConfig) {
   const oldMode = state.botConfig.mode;
   const oldStake = state.botConfig.stake;
   
-  // ✅ Aplicar todos los cambios individualmente
   if (newConfig.strategy !== undefined) state.botConfig.strategy = newConfig.strategy;
   if (newConfig.symbol !== undefined) state.botConfig.symbol = newConfig.symbol;
   if (newConfig.granularity !== undefined) state.botConfig.granularity = parseInt(newConfig.granularity);
@@ -1054,7 +1210,6 @@ async function applyConfigChanges(newConfig) {
   if (newConfig.mode !== undefined) state.botConfig.mode = newConfig.mode;
   if (newConfig.stake !== undefined) state.botConfig.stake = parseFloat(newConfig.stake);
   
-  // ✅ Construir mensaje de cambios
   const changes = [];
   if (state.botConfig.strategy !== oldStrategy) changes.push(`Estrategia: ${oldStrategy} → ${state.botConfig.strategy}`);
   if (state.botConfig.symbol !== oldSymbol) changes.push(`Símbolo: ${oldSymbol} → ${state.botConfig.symbol}`);
@@ -1071,7 +1226,6 @@ async function applyConfigChanges(newConfig) {
   
   log(`✅ Config actualizada: ${changes.join(' | ')}`);
   
-  // ✅ Si hay conexión Deriv y cambió símbolo/granularidad, re-solicitar velas
   if (state.derivWs && state.derivWs.readyState === WebSocket.OPEN) {
     if (state.botConfig.symbol !== oldSymbol || state.botConfig.granularity !== oldGranularity) {
       log(`🔄 Cambio de símbolo/granularidad. Re-solicitando velas...`);
@@ -1082,7 +1236,6 @@ async function applyConfigChanges(newConfig) {
       state.lastEval = null;
       state.lastPrice = 0;
       
-      // Olvidar suscripción anterior
       if (state.subscriptionId) {
         try {
           state.derivWs.send(JSON.stringify({ forget: state.subscriptionId }));
@@ -1129,7 +1282,9 @@ function getPublicState() {
       balance: state.riskManager.currentBalance,
       tradesToday: state.riskManager.tradesToday,
       wins: state.riskManager.wins,
-      losses: state.riskManager.losses
+      losses: state.riskManager.losses,
+      lossStreak: state.riskManager.lossStreak,
+      currentStake: state.riskManager.currentStake
     } : null,
     chartData: state.chartData,
     lastEval: state.lastEval,
@@ -1144,9 +1299,6 @@ function broadcast(msg) {
   });
 }
 
-// ==========================================
-// CONEXIÓN A DERIV CON RECONEXIÓN MEJORADA
-// ==========================================
 async function connectToDeriv(accountId) {
   if (state.derivWs && state.derivWs.readyState === WebSocket.OPEN) {
     state.derivWs.close();
@@ -1329,9 +1481,6 @@ function handleDerivData(data) {
   broadcast({ type: 'STATE_UPDATE', state: getPublicState() });
 }
 
-// ==========================================
-// CERRAR TRADE MANUAL
-// ==========================================
 function closeManualTrade(contractId) {
   const trade = state.manualTrades.find(t => t.contractId === contractId);
   if (!trade) {
@@ -1354,9 +1503,6 @@ function closeManualTrade(contractId) {
   broadcast({ type: 'STATE_UPDATE', state: getPublicState(), message: '🔒 Cerrando...' });
 }
 
-// ==========================================
-// ACTUALIZAR GRÁFICO
-// ==========================================
 function updateChartData() {
   if (state.candles.length === 0) {
     state.chartData = { labels: [], prices: [], ema20: [], ema50: [], bbUpper: [], bbLower: [] };
@@ -1384,9 +1530,6 @@ function updateChartData() {
   broadcast({ type: 'STATE_UPDATE', state: getPublicState() });
 }
 
-// ==========================================
-// CICLO DE ANÁLISIS
-// ==========================================
 let analysisInterval = null;
 function startAnalysisLoop() {
   if (analysisInterval) clearInterval(analysisInterval);
