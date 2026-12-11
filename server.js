@@ -35,7 +35,8 @@ const state = {
     lastRun: null,
     results: [],
     isRunning: false
-  }
+  },
+  isAuthorized: false // ✅ NUEVO: flag de autorización
 };
 
 function log(msg, type = 'info') {
@@ -343,7 +344,6 @@ const server = http.createServer(async (req, res) => {
     res.writeHead(200, { 'Content-Type': 'application/json' });
     res.end(JSON.stringify({ success, count: state.accounts.length, accounts: state.accounts }));
   } else if (req.url === '/api/run-diagnostics') {
-    // ✅ Endpoint para ejecutar diagnóstico desde el navegador
     res.writeHead(200, { 'Content-Type': 'application/json' });
     res.end(JSON.stringify({ success: true, message: 'Diagnóstico iniciado' }));
     runFullDiagnostics();
@@ -363,7 +363,7 @@ server.listen(PORT, () => {
 });
 
 // ==========================================
-// SISTEMA DE DIAGNÓSTICO AUTOMATIZADO
+// SISTEMA DE DIAGNÓSTICO
 // ==========================================
 async function runFullDiagnostics() {
   if (state.diagnostics.isRunning) {
@@ -380,7 +380,6 @@ async function runFullDiagnostics() {
   logDiagnostic('═══════════════════════════════════', 'info');
   
   try {
-    // TEST 1: Servidor HTTP
     await runTest('Servidor HTTP', async () => {
       const res = await fetch(`http://localhost:${PORT}/api/accounts`);
       if (!res.ok) throw new Error(`HTTP ${res.status}`);
@@ -389,14 +388,12 @@ async function runFullDiagnostics() {
       return `OK - ${data.count} cuentas disponibles`;
     });
     
-    // TEST 2: Carga de cuentas
     await runTest('Carga de cuentas Deriv', async () => {
       const success = await loadAccounts();
       if (!success) throw new Error('No se pudieron cargar cuentas');
       return `${state.accounts.length} cuentas cargadas`;
     });
     
-    // TEST 3: WebSocket del servidor
     await runTest('WebSocket servidor', async () => {
       return new Promise((resolve, reject) => {
         const testWs = new WebSocket(`ws://localhost:${PORT}`);
@@ -418,7 +415,6 @@ async function runFullDiagnostics() {
       });
     });
     
-    // TEST 4: Indicadores técnicos (con datos de prueba)
     await runTest('Cálculo de indicadores', async () => {
       const testData = Array.from({length: 100}, (_, i) => 100 + Math.sin(i/10) * 10 + Math.random() * 5);
       const ema20 = TA.ema(testData, 20);
@@ -435,7 +431,6 @@ async function runFullDiagnostics() {
       return `EMA20: ${ema20.length} valores, RSI: ${lastRsi.toFixed(2)}, BB calculado correctamente`;
     });
     
-    // TEST 5: Estrategias
     await runTest('Motor de estrategias', async () => {
       const testData = Array.from({length: 100}, (_, i) => ({
         time: Date.now() / 1000 - (100 - i) * 60,
@@ -460,7 +455,6 @@ async function runFullDiagnostics() {
       return results.join(' | ');
     });
     
-    // TEST 6: Gestión de riesgo
     await runTest('Gestión de riesgo', async () => {
       const rm = new RiskManager(1000, 0.35);
       
@@ -476,7 +470,6 @@ async function runFullDiagnostics() {
       return `Stake: $${rm.baseStake}, CanTrade: OK, RecordTrade: OK`;
     });
     
-    // TEST 7: Conexión Deriv (si hay cuenta seleccionada)
     if (state.currentAccountId && state.accounts.length > 0) {
       await runTest('Conexión Deriv', async () => {
         if (!state.derivWs || state.derivWs.readyState !== WebSocket.OPEN) {
@@ -495,7 +488,6 @@ async function runFullDiagnostics() {
       logDiagnostic('⏭️ Conexión Deriv: omitida (sin cuenta seleccionada)', 'warn');
     }
     
-    // TEST 8: Estado del bot
     await runTest('Estado del bot', async () => {
       const checks = [];
       if (!state.botConfig.strategy) throw new Error('Sin estrategia');
@@ -510,7 +502,6 @@ async function runFullDiagnostics() {
       return checks.join(' | ');
     });
     
-    // TEST 9: Análisis en tiempo real
     await runTest('Análisis en tiempo real', async () => {
       if (state.candles.length < 50) {
         throw new Error(`Insuficientes velas: ${state.candles.length}`);
@@ -1204,7 +1195,6 @@ function closeManualTrade(contractId) {
   ws.send(JSON.stringify({ type: 'CLOSE_MANUAL_TRADE', contractId }));
 }
 
-// ✅ FUNCIÓN: Ejecutar diagnóstico completo
 function runDiagnostics() {
   log('🧪 Iniciando diagnóstico automatizado...', 'test');
   document.getElementById('btnDiagnostics').disabled = true;
@@ -1222,7 +1212,6 @@ function runDiagnostics() {
     });
 }
 
-// ✅ FUNCIÓN: Copiar reporte completo
 function copyReport() {
   const s = window.__lastState || {};
   const botConfig = s.botConfig || {};
@@ -1589,67 +1578,118 @@ function broadcast(msg) {
   });
 }
 
+// ==========================================
+// ✅ CONEXIÓN A DERIV CORREGIDA
+// ==========================================
 async function connectToDeriv(accountId) {
   if (state.derivWs && state.derivWs.readyState === WebSocket.OPEN) {
     state.derivWs.close();
   }
 
   try {
+    log(`🔗 Obteniendo URL OTP para ${accountId}...`);
     const res = await fetch(`${API_BASE}/trading/v1/options/accounts/${accountId}/otp`, {
       method: 'POST',
       headers: { 'Authorization': `Bearer ${DERIV_PAT}`, 'Deriv-App-ID': DERIV_APP_ID, 'Content-Type': 'application/json' }
     });
-    if (!res.ok) throw new Error('Error OTP');
+    
+    if (!res.ok) {
+      log(`❌ Error HTTP ${res.status} al obtener OTP`);
+      throw new Error(`HTTP ${res.status}`);
+    }
+    
     const data = await res.json();
     const privateUrl = data.data?.url;
-    if (!privateUrl) throw new Error('URL no disponible');
-
-    log(`🔗 Conectando a Deriv...`);
+    
+    if (!privateUrl) {
+      log(`❌ No se recibió URL privada. Respuesta: ${JSON.stringify(data)}`);
+      throw new Error('URL no disponible');
+    }
+    
+    log(`🔗 URL OTP obtenida. Conectando...`);
     state.derivWs = new WebSocket(privateUrl, { headers: { 'Deriv-App-ID': DERIV_APP_ID } });
 
     state.derivWs.on('open', () => {
-      log(`🟢 Conectado a Deriv (${accountId})`);
-      const account = state.accounts.find(a => a.id === accountId);
-      const balance = account ? account.balance : 1000;
-      state.riskManager = new RiskManager(balance, state.botConfig.stake);
+      log(`🟢 WebSocket abierto con Deriv (${accountId})`);
+      state.isAuthorized = false;
       
-      state.derivWs.send(JSON.stringify({ balance: 1, subscribe: 1 }));
-      
-      state.isFetchingCandles = true;
-      state.derivWs.send(JSON.stringify({
-        ticks_history: state.botConfig.symbol, adjust_start_time: 1, count: 100, end: 'latest',
-        style: 'candles', granularity: state.botConfig.granularity, subscribe: 1
-      }));
-      log(`📡 Solicitando: ${state.botConfig.symbol} (${state.botConfig.granularity}s)`);
-      broadcast({ type: 'STATE_UPDATE', state: getPublicState() });
+      // ✅ Enviar authorize inmediatamente
+      state.derivWs.send(JSON.stringify({ authorize: DERIV_PAT }));
+      log(`📤 Autorización enviada`);
     });
 
-    state.derivWs.on('message', (data) => handleDerivData(JSON.parse(data.toString())));
+    state.derivWs.on('message', (rawData) => {
+      const data = JSON.parse(rawData.toString());
+      
+      // ✅ Manejar respuesta de autorización
+      if (data.msg_type === 'authorize') {
+        if (data.error) {
+          log(`❌ Error de autorización: ${data.error.message}`);
+          state.isAuthorized = false;
+        } else {
+          log(`✅ Autorizado: ${data.authorize.loginid} | Saldo: ${data.authorize.balance}`);
+          state.isAuthorized = true;
+          
+          // Ahora solicitar balance y velas
+          state.derivWs.send(JSON.stringify({ balance: 1, subscribe: 1 }));
+          state.isFetchingCandles = true;
+          state.derivWs.send(JSON.stringify({
+            ticks_history: state.botConfig.symbol, 
+            adjust_start_time: 1, 
+            count: 100, 
+            end: 'latest',
+            style: 'candles', 
+            granularity: state.botConfig.granularity, 
+            subscribe: 1
+          }));
+          log(`📡 Solicitando velas: ${state.botConfig.symbol} (${state.botConfig.granularity}s)`);
+        }
+      }
+      
+      handleDerivData(data);
+    });
 
-    state.derivWs.on('close', () => {
+    state.derivWs.on('close', (event) => {
       state.reconnectCount++;
       state.lastReconnectTime = Date.now();
-      log(`🔴 Deriv desconectado. Reconexión #${state.reconnectCount}. Reconectando...`);
+      log(`🔴 WebSocket cerrado. Código: ${event.code} | Razón: ${event.reason || 'N/A'} | Reconexión #${state.reconnectCount}`);
       broadcast({ type: 'STATE_UPDATE', state: getPublicState(), message: `🔄 Reconexión #${state.reconnectCount}...` });
-      setTimeout(() => { if (state.currentAccountId) connectToDeriv(state.currentAccountId); }, 5000);
+      
+      // Backoff exponencial: 5s, 10s, 20s, 40s, max 60s
+      const delay = Math.min(5000 * Math.pow(2, Math.min(state.reconnectCount - 1, 4)), 60000);
+      log(`⏳ Próxima reconexión en ${delay/1000}s`);
+      
+      setTimeout(() => { 
+        if (state.currentAccountId) connectToDeriv(state.currentAccountId); 
+      }, delay);
     });
 
-    state.derivWs.on('error', (err) => log(`❌ Error Deriv: ${err.message}`));
+    state.derivWs.on('error', (err) => {
+      log(`❌ Error WebSocket Deriv: ${err.message}`);
+    });
 
   } catch (error) {
-    log(`❌ Error conectando: ${error.message}`);
+    log(`❌ Error conectando a Deriv: ${error.message}`);
   }
 }
 
+// ==========================================
+// ✅ MANEJO DE DATOS DERIV CORREGIDO
+// ==========================================
 function handleDerivData(data) {
+  // Log de todos los mensajes para debug
+  const msgPreview = JSON.stringify(data).substring(0, 100);
+  log(`📨 Deriv: ${data.msg_type || 'unknown'} - ${msgPreview}...`);
+  
   if (data.msg_type === 'subscription') {
     state.subscriptionId = data.subscription?.id;
-    log(`📌 Suscripción: ${state.subscriptionId}`);
+    log(`📌 Suscripción activa: ${state.subscriptionId}`);
     return;
   }
   
   if (data.msg_type === 'balance' && state.riskManager) {
     state.riskManager.updateBalance(parseFloat(data.balance.balance));
+    log(`💰 Balance actualizado: $${data.balance.balance}`);
   }
   
   if (data.msg_type === 'candles' && Array.isArray(data.candles)) {
@@ -1658,7 +1698,7 @@ function handleDerivData(data) {
     if (state.candles.length > 0) state.lastPrice = state.candles[state.candles.length - 1].close;
     state.isFetchingCandles = false;
     updateChartData();
-    log(`📊 Histórico: ${state.candles.length} velas (${state.botConfig.granularity}s)`);
+    log(`📊 Histórico recibido: ${state.candles.length} velas (${state.botConfig.granularity}s)`);
   }
   
   if (data.msg_type === 'ohlc') {
@@ -1676,7 +1716,7 @@ function handleDerivData(data) {
         state.candles.push(candle);
         if (state.candles.length > 100) state.candles = state.candles.slice(-100);
         updateChartData();
-        log(`🕯️ Nueva vela. Total: ${state.candles.length}`);
+        log(`🕯️ Nueva vela. Total: ${state.candles.length} | Precio: ${candle.close.toFixed(2)}`);
       }
     }
   }
@@ -1693,7 +1733,7 @@ function handleDerivData(data) {
       }
       return;
     }
-    log(`✅ Propuesta: ${data.proposal.id}`);
+    log(`✅ Propuesta recibida: ${data.proposal.id}`);
     state.derivWs.send(JSON.stringify({ buy: data.proposal.id, price: data.proposal.ask_price }));
   }
   
@@ -1704,7 +1744,7 @@ function handleDerivData(data) {
     }
     const contractId = data.buy.contract_id;
     const buyPrice = parseFloat(data.buy.buy_price);
-    log(`💼 Operación: ${contractId} | Precio: $${buyPrice}`);
+    log(`💼 Operación ejecutada: ${contractId} | Precio: $${buyPrice}`);
     
     const manualTrade = state.manualTrades.find(t => t.pending);
     if (manualTrade) {
