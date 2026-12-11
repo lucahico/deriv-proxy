@@ -30,7 +30,12 @@ const state = {
   subscriptionId: null,
   isFetchingCandles: false,
   lastReconnectTime: null,
-  reconnectCount: 0
+  reconnectCount: 0,
+  diagnostics: {
+    lastRun: null,
+    results: [],
+    isRunning: false
+  }
 };
 
 function log(msg, type = 'info') {
@@ -39,6 +44,29 @@ function log(msg, type = 'info') {
   state.logs.unshift(entry);
   if (state.logs.length > 100) state.logs.pop();
   console.log(entry);
+}
+
+function logDiagnostic(msg, status = 'info') {
+  const time = new Date().toLocaleTimeString('es-ES', { hour12: false });
+  const icons = { pass: '✅', fail: '❌', warn: '⚠️', info: 'ℹ️', test: '🧪' };
+  const icon = icons[status] || 'ℹ️';
+  const entry = `[${time}] ${icon} ${msg}`;
+  state.diagnostics.results.push({ time, status, msg, icon });
+  state.logs.unshift(entry);
+  if (state.logs.length > 100) state.logs.pop();
+  console.log(entry);
+  broadcastDiagnostics();
+}
+
+function broadcastDiagnostics() {
+  broadcast({ 
+    type: 'DIAGNOSTICS_UPDATE', 
+    diagnostics: {
+      lastRun: state.diagnostics.lastRun,
+      results: state.diagnostics.results.slice(-50),
+      isRunning: state.diagnostics.isRunning
+    }
+  });
 }
 
 // ==========================================
@@ -314,6 +342,11 @@ const server = http.createServer(async (req, res) => {
     const success = await loadAccounts();
     res.writeHead(200, { 'Content-Type': 'application/json' });
     res.end(JSON.stringify({ success, count: state.accounts.length, accounts: state.accounts }));
+  } else if (req.url === '/api/run-diagnostics') {
+    // ✅ Endpoint para ejecutar diagnóstico desde el navegador
+    res.writeHead(200, { 'Content-Type': 'application/json' });
+    res.end(JSON.stringify({ success: true, message: 'Diagnóstico iniciado' }));
+    runFullDiagnostics();
   } else {
     res.writeHead(404);
     res.end('Not Found');
@@ -328,6 +361,199 @@ server.listen(PORT, () => {
   console.log(`🌐 Diagnóstico: https://deriv-proxy-hwhi.onrender.com/diagnostico`);
   loadAccounts();
 });
+
+// ==========================================
+// SISTEMA DE DIAGNÓSTICO AUTOMATIZADO
+// ==========================================
+async function runFullDiagnostics() {
+  if (state.diagnostics.isRunning) {
+    logDiagnostic('Diagnóstico ya en ejecución', 'warn');
+    return;
+  }
+  
+  state.diagnostics.isRunning = true;
+  state.diagnostics.results = [];
+  state.diagnostics.lastRun = new Date().toISOString();
+  
+  logDiagnostic('═══════════════════════════════════', 'info');
+  logDiagnostic('INICIANDO DIAGNÓSTICO COMPLETO', 'info');
+  logDiagnostic('═══════════════════════════════════', 'info');
+  
+  try {
+    // TEST 1: Servidor HTTP
+    await runTest('Servidor HTTP', async () => {
+      const res = await fetch(`http://localhost:${PORT}/api/accounts`);
+      if (!res.ok) throw new Error(`HTTP ${res.status}`);
+      const data = await res.json();
+      if (!data.success) throw new Error('API falló');
+      return `OK - ${data.count} cuentas disponibles`;
+    });
+    
+    // TEST 2: Carga de cuentas
+    await runTest('Carga de cuentas Deriv', async () => {
+      const success = await loadAccounts();
+      if (!success) throw new Error('No se pudieron cargar cuentas');
+      return `${state.accounts.length} cuentas cargadas`;
+    });
+    
+    // TEST 3: WebSocket del servidor
+    await runTest('WebSocket servidor', async () => {
+      return new Promise((resolve, reject) => {
+        const testWs = new WebSocket(`ws://localhost:${PORT}`);
+        const timeout = setTimeout(() => {
+          testWs.close();
+          reject(new Error('Timeout 5s'));
+        }, 5000);
+        
+        testWs.on('open', () => {
+          clearTimeout(timeout);
+          testWs.close();
+          resolve('Conexión establecida correctamente');
+        });
+        
+        testWs.on('error', (err) => {
+          clearTimeout(timeout);
+          reject(err);
+        });
+      });
+    });
+    
+    // TEST 4: Indicadores técnicos (con datos de prueba)
+    await runTest('Cálculo de indicadores', async () => {
+      const testData = Array.from({length: 100}, (_, i) => 100 + Math.sin(i/10) * 10 + Math.random() * 5);
+      const ema20 = TA.ema(testData, 20);
+      const rsi = TA.rsi(testData, 14);
+      const bb = TA.bollinger(testData, 20, 2);
+      
+      if (ema20.length !== 100) throw new Error(`EMA20: ${ema20.length} valores (esperado 100)`);
+      if (rsi.length < 50) throw new Error(`RSI: ${rsi.length} valores (esperado ~86)`);
+      if (bb.upper.length < 50) throw new Error(`BB: ${bb.upper.length} valores`);
+      
+      const lastRsi = rsi[rsi.length - 1];
+      if (lastRsi < 0 || lastRsi > 100) throw new Error(`RSI fuera de rango: ${lastRsi}`);
+      
+      return `EMA20: ${ema20.length} valores, RSI: ${lastRsi.toFixed(2)}, BB calculado correctamente`;
+    });
+    
+    // TEST 5: Estrategias
+    await runTest('Motor de estrategias', async () => {
+      const testData = Array.from({length: 100}, (_, i) => ({
+        time: Date.now() / 1000 - (100 - i) * 60,
+        open: 100 + Math.random() * 10,
+        high: 105 + Math.random() * 10,
+        low: 95 + Math.random() * 10,
+        close: 100 + Math.random() * 10
+      }));
+      
+      const strategies = ['A', 'B', 'C', 'AI'];
+      const results = [];
+      
+      for (const strat of strategies) {
+        const eval_result = strat === 'AI' 
+          ? AIEngine.evaluate(testData)
+          : StrategyEngine.evaluate(strat, testData);
+        
+        if (!eval_result.score && eval_result.score !== 0) throw new Error(`${strat}: sin score`);
+        results.push(`${strat}: score=${eval_result.score.toFixed(1)}`);
+      }
+      
+      return results.join(' | ');
+    });
+    
+    // TEST 6: Gestión de riesgo
+    await runTest('Gestión de riesgo', async () => {
+      const rm = new RiskManager(1000, 0.35);
+      
+      if (rm.baseStake !== 0.35) throw new Error(`Stake base: ${rm.baseStake}`);
+      if (rm.canTrade().allowed !== true) throw new Error('No puede operar');
+      
+      rm.recordTrade(false, -0.35);
+      if (rm.lossStreak !== 1) throw new Error(`Racha: ${rm.lossStreak}`);
+      
+      rm.recordTrade(true, 0.35);
+      if (rm.lossStreak !== 0) throw new Error(`Racha no reseteada: ${rm.lossStreak}`);
+      
+      return `Stake: $${rm.baseStake}, CanTrade: OK, RecordTrade: OK`;
+    });
+    
+    // TEST 7: Conexión Deriv (si hay cuenta seleccionada)
+    if (state.currentAccountId && state.accounts.length > 0) {
+      await runTest('Conexión Deriv', async () => {
+        if (!state.derivWs || state.derivWs.readyState !== WebSocket.OPEN) {
+          throw new Error('No conectado a Deriv');
+        }
+        return `Conectado a ${state.currentAccountId}`;
+      });
+      
+      await runTest('Recepción de velas', async () => {
+        if (state.candles.length < 50) {
+          throw new Error(`Solo ${state.candles.length} velas (mínimo 50)`);
+        }
+        return `${state.candles.length} velas recibidas`;
+      });
+    } else {
+      logDiagnostic('⏭️ Conexión Deriv: omitida (sin cuenta seleccionada)', 'warn');
+    }
+    
+    // TEST 8: Estado del bot
+    await runTest('Estado del bot', async () => {
+      const checks = [];
+      if (!state.botConfig.strategy) throw new Error('Sin estrategia');
+      if (!state.botConfig.symbol) throw new Error('Sin símbolo');
+      if (state.botConfig.granularity < 30) throw new Error('Granularidad inválida');
+      
+      checks.push(`Estrategia: ${state.botConfig.strategy}`);
+      checks.push(`Símbolo: ${state.botConfig.symbol}`);
+      checks.push(`Granularidad: ${state.botConfig.granularity}s`);
+      checks.push(`Umbral: ${state.botConfig.threshold}`);
+      
+      return checks.join(' | ');
+    });
+    
+    // TEST 9: Análisis en tiempo real
+    await runTest('Análisis en tiempo real', async () => {
+      if (state.candles.length < 50) {
+        throw new Error(`Insuficientes velas: ${state.candles.length}`);
+      }
+      
+      const eval_result = state.botConfig.strategy === 'AI'
+        ? AIEngine.evaluate(state.candles)
+        : StrategyEngine.evaluate(state.botConfig.strategy, state.candles);
+      
+      if (!eval_result.details || !eval_result.details.price) {
+        throw new Error('Sin datos de análisis');
+      }
+      
+      return `Score: ${eval_result.score.toFixed(1)}, Dirección: ${eval_result.direction || 'N/A'}, Precio: ${eval_result.details.price.toFixed(2)}`;
+    });
+    
+    logDiagnostic('═══════════════════════════════════', 'info');
+    logDiagnostic('DIAGNÓSTICO COMPLETADO', 'info');
+    logDiagnostic('═══════════════════════════════════', 'info');
+    
+  } catch (error) {
+    logDiagnostic(`Error en diagnóstico: ${error.message}`, 'fail');
+  }
+  
+  state.diagnostics.isRunning = false;
+  broadcastDiagnostics();
+}
+
+async function runTest(name, testFn) {
+  logDiagnostic(`🧪 Probando: ${name}...`, 'test');
+  const startTime = Date.now();
+  
+  try {
+    const result = await testFn();
+    const duration = Date.now() - startTime;
+    logDiagnostic(`${name}: ${result} (${duration}ms)`, 'pass');
+    return { name, status: 'pass', result, duration };
+  } catch (error) {
+    const duration = Date.now() - startTime;
+    logDiagnostic(`${name}: FALLÓ - ${error.message} (${duration}ms)`, 'fail');
+    return { name, status: 'fail', error: error.message, duration };
+  }
+}
 
 // ==========================================
 // HTML DIAGNÓSTICO
@@ -347,7 +573,7 @@ function generateDiagnosticHTML() {
     : '<div style="color: #d29922;">No hay cuentas</div>';
   const logsHtml = s.logs.map(l => `<div style="font-family: monospace; font-size: 12px; padding: 2px 0; border-bottom: 1px solid #30363d;">${l}</div>`).join('');
 
-  return `<!DOCTYPE html><html lang="es"><head><meta charset="UTF-8"><meta http-equiv="refresh" content="5"><title>Diagnóstico</title><style>body{background:#0d1117;color:#c9d1d9;font-family:sans-serif;padding:20px;margin:0}.container{max-width:800px;margin:0 auto}h1{color:#58a6ff;border-bottom:1px solid #30363d;padding-bottom:10px}.grid{display:grid;grid-template-columns:1fr 1fr;gap:15px;margin-bottom:20px}.card{background:#161b22;border:1px solid #30363d;border-radius:6px;padding:15px}.card h3{color:#8b949e;font-size:12px;text-transform:uppercase;margin:0 0 10px 0}.stat{font-size:24px;font-weight:bold;margin-bottom:5px}.stat-label{font-size:12px;color:#8b949e}.log-box{background:#010409;border:1px solid #30363d;border-radius:6px;padding:10px;height:300px;overflow-y:auto}</style></head><body><div class="container"><h1>🔍 Diagnóstico</h1><div class="grid"><div class="card"><h3>Bot</h3><div class="stat" style="color:${statusColor}">${statusText}</div><div class="stat-label">Uptime: ${hours}h ${mins}m</div></div><div class="card"><h3>Deriv</h3><div class="stat" style="color:${isDerivConnected ? '#2ea043' : '#da3633'}">${derivStatus}</div><div class="stat-label">Cuenta: ${s.currentAccountId || 'Ninguna'}</div></div><div class="card"><h3>Análisis</h3><div class="stat" style="color:${lastAnalysisSecs < 15 ? '#2ea043' : '#d29922'}">${lastAnalysisSecs < 15 ? '✅ Normal' : '⚠️ Detenido'}</div><div class="stat-label">Último: ${lastAnalysisSecs}s | Total: ${s.analysisCount}</div></div><div class="card"><h3>Mercado</h3><div class="stat">${s.lastPrice.toFixed(4)}</div><div class="stat-label">Velas: ${s.candles.length} | Ticks: ${s.tickCount}</div></div></div><div class="card" style="margin-bottom:20px"><h3>Cuentas (${s.accounts.length})</h3><div>${accountsHtml}</div></div><div class="card" style="margin-bottom:20px"><h3>Config</h3><div style="display:flex;gap:20px;font-size:14px;flex-wrap:wrap"><span>Strat: <b>${s.botConfig.strategy}</b></span><span>Umbral: <b>${s.botConfig.threshold}</b></span><span>Activo: <b>${s.botConfig.symbol}</b></span><span>Gran: <b>${s.botConfig.granularity}s</b></span><span>Modo: <b>${s.botConfig.mode.toUpperCase()}</b></span><span>Reconexiones: <b>${s.reconnectCount}</b></span></div></div><div class="card"><h3>Logs</h3><div class="log-box">${logsHtml || '<div style="color:#8b949e">Sin logs</div>'}</div></div></div></body></html>`;
+  return `<!DOCTYPE html><html lang="es"><head><meta charset="UTF-8"><meta http-equiv="refresh" content="5"><title>Diagnóstico</title><style>body{background:#0d1117;color:#c9d1d9;font-family:sans-serif;padding:20px;margin:0}.container{max-width:800px;margin:0 auto}h1{color:#58a6ff;border-bottom:1px solid #30363d;padding-bottom:10px}.grid{display:grid;grid-template-columns:1fr 1fr;gap:15px;margin-bottom:20px}.card{background:#161b22;border:1px solid #30363d;border-radius:6px;padding:15px}.card h3{color:#8b949e;font-size:12px;text-transform:uppercase;margin:0 0 10px 0}.stat{font-size:24px;font-weight:bold;margin-bottom:5px}.stat-label{font-size:12px;color:#8b949e}.log-box{background:#010409;border:1px solid #30363d;border-radius:6px;padding:10px;height:300px;overflow-y:auto}.btn{padding:10px 20px;background:#2ea043;color:white;border:none;border-radius:4px;cursor:pointer;font-weight:bold;margin:10px 0}.btn:hover{background:#3fb950}</style></head><body><div class="container"><h1>🔍 Diagnóstico</h1><button class="btn" onclick="fetch('/api/run-diagnostics').then(r=>r.json()).then(d=>alert(d.message))">🧪 Ejecutar Diagnóstico Completo</button><div class="grid"><div class="card"><h3>Bot</h3><div class="stat" style="color:${statusColor}">${statusText}</div><div class="stat-label">Uptime: ${hours}h ${mins}m</div></div><div class="card"><h3>Deriv</h3><div class="stat" style="color:${isDerivConnected ? '#2ea043' : '#da3633'}">${derivStatus}</div><div class="stat-label">Cuenta: ${s.currentAccountId || 'Ninguna'}</div></div><div class="card"><h3>Análisis</h3><div class="stat" style="color:${lastAnalysisSecs < 15 ? '#2ea043' : '#d29922'}">${lastAnalysisSecs < 15 ? '✅ Normal' : '⚠️ Detenido'}</div><div class="stat-label">Último: ${lastAnalysisSecs}s | Total: ${s.analysisCount}</div></div><div class="card"><h3>Mercado</h3><div class="stat">${s.lastPrice.toFixed(4)}</div><div class="stat-label">Velas: ${s.candles.length} | Ticks: ${s.tickCount}</div></div></div><div class="card" style="margin-bottom:20px"><h3>Cuentas (${s.accounts.length})</h3><div>${accountsHtml}</div></div><div class="card" style="margin-bottom:20px"><h3>Config</h3><div style="display:flex;gap:20px;font-size:14px;flex-wrap:wrap"><span>Strat: <b>${s.botConfig.strategy}</b></span><span>Umbral: <b>${s.botConfig.threshold}</b></span><span>Activo: <b>${s.botConfig.symbol}</b></span><span>Gran: <b>${s.botConfig.granularity}s</b></span><span>Modo: <b>${s.botConfig.mode.toUpperCase()}</b></span><span>Reconexiones: <b>${s.reconnectCount}</b></span></div></div><div class="card"><h3>Logs</h3><div class="log-box">${logsHtml || '<div style="color:#8b949e">Sin logs</div>'}</div></div></div></body></html>`;
 }
 
 // ==========================================
@@ -399,6 +625,9 @@ function generateTradingHTML() {
   .log-trade { border-color: var(--yellow); color: var(--yellow); }
   .log-analysis { border-color: var(--purple); color: #d4b3ff; }
   .log-warning { border-color: var(--yellow); color: var(--yellow); }
+  .log-test { border-color: #a371f7; color: #a371f7; }
+  .log-pass { border-color: var(--green); color: var(--green); background: rgba(46, 160, 67, 0.1); }
+  .log-fail { border-color: var(--red); color: var(--red); background: rgba(218, 54, 51, 0.1); }
   .stats-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
   .stat-item { background: var(--bg); padding: 8px; border-radius: 4px; }
   .stat-label { font-size: 10px; color: #8b949e; }
@@ -429,6 +658,13 @@ function generateTradingHTML() {
   .warning-banner { background: rgba(218, 54, 51, 0.2); border: 1px solid var(--red); color: var(--red); padding: 8px; border-radius: 4px; margin-bottom: 10px; font-size: 11px; text-align: center; display: none; }
   .warning-banner.show { display: block; }
   .reconnect-indicator { font-size: 10px; color: #8b949e; margin-top: 5px; text-align: center; }
+  .diagnostics-panel { background: var(--bg); border: 2px solid var(--purple); border-radius: 6px; padding: 10px; margin-top: 10px; max-height: 200px; overflow-y: auto; display: none; }
+  .diagnostics-panel.show { display: block; }
+  .diagnostic-result { padding: 4px 8px; margin: 2px 0; border-radius: 3px; font-size: 11px; font-family: monospace; }
+  .diagnostic-result.pass { background: rgba(46, 160, 67, 0.2); color: var(--green); }
+  .diagnostic-result.fail { background: rgba(218, 54, 51, 0.2); color: var(--red); }
+  .diagnostic-result.test { background: rgba(163, 113, 247, 0.2); color: var(--purple); }
+  .diagnostic-result.warn { background: rgba(210, 153, 34, 0.2); color: var(--yellow); }
 </style>
 </head>
 <body>
@@ -586,11 +822,17 @@ function generateTradingHTML() {
       </div>
 
       <div class="card">
-        <h3>📝 Log en Vivo</h3>
-        <div style="display: grid; grid-template-columns: 1fr 1fr; gap: 5px; margin-bottom: 10px;">
+        <h3>🧪 Diagnóstico Automatizado</h3>
+        <button class="btn" style="background: var(--purple); color: white;" onclick="runDiagnostics()" id="btnDiagnostics">🔍 Ejecutar Diagnóstico Completo</button>
+        <div id="diagnosticsPanel" class="diagnostics-panel"></div>
+        <div style="display: grid; grid-template-columns: 1fr 1fr; gap: 5px; margin-top: 10px;">
           <button class="btn" style="background: #a371f7; color: white; font-size: 11px;" onclick="copyReport()">📋 Copiar Reporte</button>
-          <button class="btn" style="background: #30363d; color: white; font-size: 11px;" onclick="clearLogs()">🗑️ Limpiar Log</button>
+          <button class="btn" style="background: #30363d; color: white; font-size: 11px;" onclick="clearLogs()">🗑️ Limpiar</button>
         </div>
+      </div>
+
+      <div class="card">
+        <h3>📝 Log en Vivo</h3>
         <div class="log-container" id="logContainer"></div>
       </div>
     </div>
@@ -667,6 +909,25 @@ function handleServerMessage(data) {
       }
     }
   }
+  
+  if (data.type === 'DIAGNOSTICS_UPDATE') {
+    updateDiagnosticsPanel(data.diagnostics);
+  }
+}
+
+function updateDiagnosticsPanel(diagnostics) {
+  const panel = document.getElementById('diagnosticsPanel');
+  if (!diagnostics || diagnostics.results.length === 0) {
+    panel.classList.remove('show');
+    return;
+  }
+  
+  panel.classList.add('show');
+  panel.innerHTML = diagnostics.results.map(r => 
+    '<div class="diagnostic-result ' + r.status + '">' + r.icon + ' ' + r.msg + '</div>'
+  ).join('');
+  
+  panel.scrollTop = panel.scrollHeight;
 }
 
 function syncFormWithConfig(config) {
@@ -943,7 +1204,25 @@ function closeManualTrade(contractId) {
   ws.send(JSON.stringify({ type: 'CLOSE_MANUAL_TRADE', contractId }));
 }
 
-// ✅ NUEVA FUNCIÓN: Generar y copiar reporte completo
+// ✅ FUNCIÓN: Ejecutar diagnóstico completo
+function runDiagnostics() {
+  log('🧪 Iniciando diagnóstico automatizado...', 'test');
+  document.getElementById('btnDiagnostics').disabled = true;
+  document.getElementById('btnDiagnostics').textContent = '⏳ Ejecutando...';
+  
+  fetch('/api/run-diagnostics')
+    .then(r => r.json())
+    .then(d => {
+      log('✅ Diagnóstico iniciado en servidor', 'success');
+    })
+    .catch(err => {
+      log('❌ Error iniciando diagnóstico: ' + err.message, 'error');
+      document.getElementById('btnDiagnostics').disabled = false;
+      document.getElementById('btnDiagnostics').textContent = '🔍 Ejecutar Diagnóstico Completo';
+    });
+}
+
+// ✅ FUNCIÓN: Copiar reporte completo
 function copyReport() {
   const s = window.__lastState || {};
   const botConfig = s.botConfig || {};
@@ -951,6 +1230,7 @@ function copyReport() {
   const chartData = s.chartData || {};
   const manualTrades = s.manualTrades || [];
   const logs = s.logs || [];
+  const diagnostics = s.diagnostics || {};
   
   const now = new Date().toLocaleString('es-ES');
   const uptime = s.isDerivConnected ? 'Conectado' : 'Desconectado';
@@ -966,15 +1246,19 @@ function copyReport() {
   const pendingTrades = manualTrades.filter(t => t.pending);
   const closedTrades = manualTrades.filter(t => t.closed);
   
-  const recentLogs = logs.slice(0, 15).join('\\n');
+  const recentLogs = logs.slice(0, 20).join('\\n');
   
   const activeTradesText = activeTrades.length > 0 
     ? activeTrades.map(t => '│ • ' + t.direction + ' $' + t.stake + ' | Profit: $' + (t.currentProfit?.toFixed(2) || '...') + ' | ' + t.duration + t.durationUnit).join('\\n')
     : '│ (ninguno)';
   
+  const diagnosticsText = diagnostics.results && diagnostics.results.length > 0
+    ? diagnostics.results.map(r => '│ ' + r.icon + ' ' + r.msg).join('\\n')
+    : '│ (sin diagnóstico reciente)';
+  
   const report = 
 '═══════════════════════════════════════\\n' +
-'📊 REPORTE DE DIAGNÓSTICO - DERIV BOT\\n' +
+'📊 REPORTE COMPLETO - DERIV BOT\\n' +
 '═══════════════════════════════════════\\n' +
 '📅 Fecha: ' + now + '\\n\\n' +
 '┌─────────────────────────────────────┐\\n' +
@@ -1032,9 +1316,14 @@ function copyReport() {
 activeTradesText + '\\n' +
 '└─────────────────────────────────────┘\\n\\n' +
 '┌─────────────────────────────────────┐\\n' +
-'│ 📝 ÚLTIMOS 15 LOGS                  │\\n' +
+'│ 🧪 DIAGNÓSTICO AUTOMATIZADO         │\\n' +
 '├─────────────────────────────────────┤\\n' +
-(recentLogs || 'Sin logs') + '\\n' +
+diagnosticsText + '\\n' +
+'└─────────────────────────────────────┘\\n\\n' +
+'┌─────────────────────────────────────┐\\n' +
+'│ 📝 ÚLTIMOS 20 LOGS                  │\\n' +
+'├─────────────────────────────────────┤\\n' +
+recentLogs + '\\n' +
 '└─────────────────────────────────────┘\\n\\n' +
 '═══════════════════════════════════════\\n' +
 '⚠️ PROBLEMAS DETECTADOS:\\n' +
@@ -1044,7 +1333,7 @@ generateIssuesReport(s, botConfig, riskManager) + '\\n\\n' +
 
   navigator.clipboard.writeText(report).then(() => {
     log('📋 Reporte copiado al portapapeles', 'success');
-    alert('✅ Reporte copiado. Pégalo en el chat para que te lo analice.');
+    alert('✅ Reporte copiado. Pégalo en el chat para análisis.');
   }).catch(err => {
     const textarea = document.createElement('textarea');
     textarea.value = report;
@@ -1278,6 +1567,7 @@ function getPublicState() {
     isDerivConnected: state.derivWs && state.derivWs.readyState === WebSocket.OPEN,
     isFetchingCandles: state.isFetchingCandles,
     reconnectCount: state.reconnectCount,
+    diagnostics: state.diagnostics,
     riskManager: state.riskManager ? {
       balance: state.riskManager.currentBalance,
       tradesToday: state.riskManager.tradesToday,
