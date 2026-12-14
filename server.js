@@ -6,7 +6,8 @@ const WebSocket = require('ws');
 // ==========================================
 const DERIV_APP_ID = "34C58J9BbmnzcajnMQPOJ";
 const DERIV_PAT = "pat_ee4bd5538ed43f4feda48fc72bd8d55bbcf84791b47168cb080696de63336fa4";
-const DERIV_WS_URL = `wss://ws.derivws.com/websockets/v3?app_id=${DERIV_APP_ID}`;
+// ✅ URL corregida - usa binaryws.com (más estable)
+const DERIV_WS_URL = `wss://ws.binaryws.com/websockets/v3?app_id=${DERIV_APP_ID}`;
 const DERIV_API_URL = "https://api.derivws.com";
 
 const PORT = process.env.PORT || 8080;
@@ -217,7 +218,6 @@ const AnalysisEngine = {
       AnalysisEngine.macdStrategy(candles)
     ];
     let callScore = 0, putScore = 0, totalScore = 0;
-    let reasons = strategies.map(s => s.reason);
     strategies.forEach(s => {
       if (s.direction === 'CALL') callScore += s.score;
       else if (s.direction === 'PUT') putScore += s.score;
@@ -288,10 +288,9 @@ async function loadAccountsFromAPI() {
 }
 
 // ==========================================
-// CONEXIÓN A DERIV
+// CONEXIÓN A DERIV (CORREGIDA)
 // ==========================================
 async function connectToDeriv() {
-  // Cerrar conexión anterior si existe
   if (state.derivWs) {
     if (state.derivWs.readyState === WebSocket.OPEN) {
       state.derivWs.close();
@@ -311,15 +310,28 @@ async function connectToDeriv() {
   log('🔗 Conectando a Deriv...', 'info');
   
   try {
-    state.derivWs = new WebSocket(DERIV_WS_URL);
+    state.derivWs = new WebSocket(DERIV_WS_URL, {
+      headers: {
+        'Origin': 'https://app.deriv.com',
+        'User-Agent': 'DerivProTrader/2.0'
+      },
+      rejectUnauthorized: false
+    });
+    
+    const connectionTimeout = setTimeout(() => {
+      if (state.derivWs && state.derivWs.readyState !== WebSocket.OPEN) {
+        log('⏱️ Timeout de conexión (10s)', 'error');
+        state.derivWs.close();
+      }
+    }, 10000);
     
     state.derivWs.on('open', () => {
+      clearTimeout(connectionTimeout);
       log('🟢 WebSocket abierto con Deriv', 'success');
       state.isConnected = true;
       state.reconnectCount = 0;
       broadcastState();
       
-      // Autorizar con el token
       state.derivWs.send(JSON.stringify({ authorize: DERIV_PAT }));
       log('📤 Token de autorización enviado', 'info');
     });
@@ -334,27 +346,35 @@ async function connectToDeriv() {
     });
     
     state.derivWs.on('close', (event) => {
+      clearTimeout(connectionTimeout);
       state.isConnected = false;
       state.isAuthorized = false;
-      log(`🔴 WebSocket cerrado: código ${event.code}`, 'warning');
+      log(`🔴 WebSocket cerrado: código ${event.code || 'N/A'} | razón: ${event.reason || 'N/A'}`, 'warning');
       broadcastState();
       
-      // Reconexión con backoff
       state.reconnectCount++;
-      if (state.reconnectCount < 10) {
-        const delay = Math.min(3000 * Math.pow(1.5, state.reconnectCount - 1), 30000);
-        log(`⏳ Reconexión en ${delay/1000}s (intento #${state.reconnectCount})`, 'warning');
+      if (state.reconnectCount <= 5) {
+        const delay = Math.min(5000 * Math.pow(1.5, state.reconnectCount - 1), 30000);
+        log(`⏳ Reconexión en ${delay/1000}s (intento #${state.reconnectCount}/5)`, 'warning');
         setTimeout(() => connectToDeriv(), delay);
       } else {
-        addAlert('Máximo de reconexiones alcanzado. Revisa el token.', 'error');
+        addAlert('Máximo de reconexiones alcanzado (5). Verifica tu conexión o token.', 'error');
+        log('❌ Máximo de reconexiones alcanzado', 'error');
       }
     });
     
     state.derivWs.on('error', (err) => {
+      clearTimeout(connectionTimeout);
       log(`❌ Error WebSocket: ${err.message}`, 'error');
+      
+      if (err.message && err.message.includes('520')) {
+        log('⚠️ Error 520 de Cloudflare detectado. Esperando 15s...', 'warning');
+        setTimeout(() => {
+          if (state.reconnectCount < 3) connectToDeriv();
+        }, 15000);
+      }
     });
     
-    // Heartbeat cada 20 segundos
     state.heartbeatInterval = setInterval(() => {
       if (state.derivWs && state.derivWs.readyState === WebSocket.OPEN) {
         state.derivWs.send(JSON.stringify({ ping: 1 }));
@@ -368,7 +388,6 @@ async function connectToDeriv() {
 }
 
 function handleDerivMessage(data) {
-  // Ping/Pong
   if (data.msg_type === 'ping') {
     if (state.derivWs && state.derivWs.readyState === WebSocket.OPEN) {
       state.derivWs.send(JSON.stringify({ pong: 1 }));
@@ -376,7 +395,6 @@ function handleDerivMessage(data) {
     return;
   }
   
-  // Autorización
   if (data.msg_type === 'authorize') {
     if (data.error) {
       log(`❌ Error de autorización: ${data.error.message}`, 'error');
@@ -394,22 +412,16 @@ function handleDerivMessage(data) {
     
     log(`✅ Autorizado: ${state.currentAccountId} | Saldo: ${state.balance} ${state.currency}`, 'success');
     
-    // Marcar cuenta actual en la lista
     state.accounts.forEach(acc => {
       acc.isCurrent = (acc.id === state.currentAccountId);
     });
     
-    // Solicitar balance en tiempo real
     state.derivWs.send(JSON.stringify({ balance: 1, subscribe: 1 }));
-    
-    // Solicitar velas
     requestCandles();
-    
     broadcastState();
     return;
   }
   
-  // Balance
   if (data.msg_type === 'balance') {
     state.balance = parseFloat(data.balance.balance);
     state.currency = data.balance.currency;
@@ -417,13 +429,11 @@ function handleDerivMessage(data) {
     return;
   }
   
-  // Suscripción
   if (data.msg_type === 'subscription') {
     state.subscriptionId = data.subscription?.id;
     return;
   }
   
-  // Velas históricas
   if (data.msg_type === 'candles' && Array.isArray(data.candles)) {
     state.candles = data.candles.map(c => ({
       time: c.epoch,
@@ -440,7 +450,6 @@ function handleDerivMessage(data) {
     return;
   }
   
-  // Nueva vela
   if (data.msg_type === 'ohlc') {
     const ohlc = data.ohlc;
     const candle = {
@@ -462,7 +471,6 @@ function handleDerivMessage(data) {
     return;
   }
   
-  // Propuesta
   if (data.msg_type === 'proposal') {
     if (data.error) {
       log(`❌ Error propuesta: ${data.error.message}`, 'error');
@@ -484,7 +492,6 @@ function handleDerivMessage(data) {
     return;
   }
   
-  // Compra
   if (data.msg_type === 'buy') {
     if (data.error) {
       log(`❌ Error compra: ${data.error.message}`, 'error');
@@ -508,7 +515,6 @@ function handleDerivMessage(data) {
     return;
   }
   
-  // Venta (cierre manual)
   if (data.msg_type === 'sell') {
     if (data.error) {
       log(`❌ Error venta: ${data.error.message}`, 'error');
@@ -532,7 +538,6 @@ function handleDerivMessage(data) {
     return;
   }
   
-  // Contrato abierto
   if (data.msg_type === 'proposal_open_contract') {
     const contract = data.proposal_open_contract;
     const contractId = contract.contract_id;
@@ -572,7 +577,6 @@ function requestCandles() {
     log('⚠️ No se pueden pedir velas: no autorizado', 'warning');
     return;
   }
-  // Olvidar suscripción anterior
   if (state.subscriptionId) {
     state.derivWs.send(JSON.stringify({ forget: state.subscriptionId }));
     state.subscriptionId = null;
@@ -629,7 +633,6 @@ function performAnalysis() {
   state.temperatureHistory.push(temperature);
   if (state.temperatureHistory.length > 50) state.temperatureHistory.shift();
   
-  // Verificar predicción anterior
   if (state.lastAnalysis && state.candles.length >= 2) {
     const currentPrice = state.candles[state.candles.length - 1].close;
     const prevPrice = state.candles[state.candles.length - 2].close;
@@ -732,6 +735,26 @@ const server = http.createServer(async (req, res) => {
     state.accounts = accounts;
     res.writeHead(200, { 'Content-Type': 'application/json' });
     res.end(JSON.stringify({ success: true, accounts }));
+  } else if (req.url === '/api/test-connection') {
+    res.writeHead(200, { 'Content-Type': 'application/json' });
+    const testWs = new WebSocket(DERIV_WS_URL, {
+      headers: { 'Origin': 'https://app.deriv.com', 'User-Agent': 'DerivProTrader/2.0' },
+      rejectUnauthorized: false
+    });
+    const timeout = setTimeout(() => {
+      testWs.close();
+      res.end(JSON.stringify({ success: false, error: 'Timeout - No se pudo conectar en 10s', url: DERIV_WS_URL }));
+    }, 10000);
+    testWs.on('open', () => {
+      clearTimeout(timeout);
+      testWs.close();
+      res.end(JSON.stringify({ success: true, message: 'Conexión WebSocket exitosa', url: DERIV_WS_URL }));
+    });
+    testWs.on('error', (err) => {
+      clearTimeout(timeout);
+      res.end(JSON.stringify({ success: false, error: err.message, url: DERIV_WS_URL }));
+    });
+    return;
   } else {
     res.writeHead(404);
     res.end('Not Found');
@@ -743,7 +766,6 @@ const wss = new WebSocket.Server({ server });
 server.listen(PORT, async () => {
   log(`🚀 Servidor iniciado en puerto ${PORT}`, 'success');
   log(`🌐 Panel: http://localhost:${PORT}/`, 'info');
-  // Cargar cuentas al iniciar
   state.accounts = await loadAccountsFromAPI();
 });
 
@@ -1134,13 +1156,13 @@ function connectToDerivFromUI() {
 }
 
 function updateUI(state) {
-  // Status de conexión
   const statusDot = document.getElementById('statusDot');
   const statusText = document.getElementById('statusText');
   const btnConnect = document.getElementById('btnConnect');
   
   if (state.isConnected && state.isAuthorized) {
     statusDot.className = 'status-dot connected';
+    statusDot.style.background = '';
     statusText.textContent = 'Conectado a Deriv';
     btnConnect.textContent = '✅ Conectado a Deriv';
     btnConnect.disabled = true;
@@ -1158,26 +1180,19 @@ function updateUI(state) {
     btnConnect.disabled = false;
   }
   
-  // Cuentas
   updateAccountList(state.accounts, state.currentAccountId);
-  
-  // Símbolos
   updateSymbolGrid(state.availableSymbols, state.config.symbol);
   
-  // Balance
   document.getElementById('balanceDisplay').textContent = '$' + state.balance.toFixed(2);
   document.getElementById('accountInfo').textContent = state.currentAccountId 
     ? state.currentAccountId + ' (' + (state.currentAccountType || '') + ')' 
     : '---';
   
-  // Configuración
   document.getElementById('chartSymbol').textContent = state.config.symbol;
   document.getElementById('chartGranularity').textContent = state.config.granularity + 's';
   
-  // Temperatura
   updateTemperature(state.marketTemperature, state.candlesCount);
   
-  // Análisis
   if (state.lastAnalysis) {
     document.getElementById('analysisScore').textContent = state.lastAnalysis.score.toFixed(1);
     document.getElementById('analysisDirection').textContent = state.lastAnalysis.direction || 'Sin dirección';
@@ -1195,7 +1210,6 @@ function updateUI(state) {
     document.getElementById('analysisDirection').textContent = state.candlesCount >= 50 ? 'Analizando...' : 'Esperando ' + (50 - state.candlesCount) + ' velas...';
   }
   
-  // Indicadores
   if (state.chartData.prices.length > 0) {
     const lastPrice = state.chartData.prices[state.chartData.prices.length - 1];
     document.getElementById('indPrice').textContent = lastPrice.toFixed(2);
@@ -1208,7 +1222,6 @@ function updateUI(state) {
     }
   }
   
-  // Estadísticas
   document.getElementById('statActiveTrades').textContent = state.activeTrades.length;
   document.getElementById('statTotalTrades').textContent = state.tradeHistory.length;
   const wins = state.tradeHistory.filter(t => t.isWin).length;
@@ -1219,13 +1232,9 @@ function updateUI(state) {
   document.getElementById('statWinRate').textContent = winRate + '%';
   document.getElementById('statAnalysis').textContent = state.analysisCount;
   
-  // Trades activos
   updateActiveTrades(state.activeTrades);
-  // Alertas
   updateAlerts(state.alerts);
-  // Logs
   updateLogs(state.logs);
-  // Gráfico
   updateChart(state.chartData);
 }
 
