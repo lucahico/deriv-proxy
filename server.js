@@ -47,7 +47,7 @@ const state = {
   tradeCounter: 0,
   
   // Estrategia
-  strategy: 'trend_follow' // trend_follow, reversal, breakout
+  strategy: 'trend_follow'
 };
 
 // ==========================================
@@ -152,21 +152,23 @@ function calculateTemperature() {
   const lastRsi = state.rsi[state.rsi.length - 1] || 50;
   const lastBBUpper = state.bbUpper[state.bbUpper.length - 1];
   const lastBBLower = state.bbLower[state.bbLower.length - 1];
+  const mid = lastBBMid();
+  
+  let callSignals = 0;
+  let putSignals = 0;
+  
+  // Señales CALL
+  if (lastClose > lastEma20 && lastEma20 > lastEma50) callSignals++;
+  if (lastRsi > 50 && lastRsi < 70) callSignals++;
+  if (lastClose > mid) callSignals++;
+  
+  // Señales PUT
+  if (lastClose < lastEma20 && lastEma20 < lastEma50) putSignals++;
+  if (lastRsi < 50 && lastRsi > 30) putSignals++;
+  if (lastClose < mid) putSignals++;
   
   let score = 0;
   let direction = null;
-  
-  // Señales CALL
-  let callSignals = 0;
-  if (lastClose > lastEma20 && lastEma20 > lastEma50) callSignals++;
-  if (lastRsi > 50 && lastRsi < 70) callSignals++;
-  if (lastClose > lastBBMid()) callSignals++;
-  
-  // Señales PUT
-  let putSignals = 0;
-  if (lastClose < lastEma20 && lastEma20 < lastEma50) putSignals++;
-  if (lastRsi < 50 && lastRsi > 30) putSignals++;
-  if (lastClose < lastBBMid()) putSignals++;
   
   if (callSignals > putSignals) {
     direction = 'CALL';
@@ -184,7 +186,7 @@ function calculateTemperature() {
 }
 
 function lastBBMid() {
-  return state.bbMid[state.bbMid.length - 1] || 0;
+  return state.bbMid.length > 0 ? state.bbMid[state.bbMid.length - 1] : 0;
 }
 
 // ==========================================
@@ -316,7 +318,6 @@ function disconnectFromDeriv() {
 function subscribeToCandles() {
   if (!state.derivWs || state.derivWs.readyState !== WebSocket.OPEN) return;
   
-  // Olvidar suscripción anterior
   if (state.subscriptionId) {
     state.derivWs.send(JSON.stringify({ forget: state.subscriptionId }));
     state.subscriptionId = null;
@@ -326,13 +327,8 @@ function subscribeToCandles() {
   log(`📡 Suscribiendo a ${state.selectedSymbol} (${state.granularity === 0 ? 'ticks' : state.granularity + 's'})`);
   
   if (state.granularity === 0) {
-    // Modo ticks
-    state.derivWs.send(JSON.stringify({
-      ticks: state.selectedSymbol,
-      subscribe: 1
-    }));
+    state.derivWs.send(JSON.stringify({ ticks: state.selectedSymbol, subscribe: 1 }));
   } else {
-    // Modo velas
     state.derivWs.send(JSON.stringify({
       ticks_history: state.selectedSymbol,
       adjust_start_time: 1,
@@ -405,7 +401,6 @@ function handleDerivMessage(msg) {
     state.lastPrice = +msg.tick.quote;
     state.tickCount++;
     
-    // En modo ticks, crear vela de 1 tick
     const tickCandle = {
       time: msg.tick.epoch,
       open: state.lastPrice,
@@ -578,6 +573,7 @@ function executeTrade(direction, duration, durationUnit, stake) {
   state.derivWs.send(JSON.stringify(proposal));
 }
 
+// ✅ MODIFICADO: Cerrar sin confirmación
 function closeTrade(contractId) {
   const trade = state.activeTrades.find(t => t.contractId === contractId);
   if (!trade) {
@@ -719,7 +715,7 @@ function getHTML() {
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <title>Deriv Trader Pro</title>
-  <script src="https://cdn.jsdelivr.net/npm/chart.js"></script>
+  <script src="https://cdn.jsdelivr.net/npm/chart.js"><\/script>
   <style>
     * { box-sizing: border-box; margin: 0; padding: 0; font-family: 'Segoe UI', sans-serif; }
     body { background: #0d1117; color: #c9d1d9; padding: 15px; }
@@ -768,7 +764,6 @@ function getHTML() {
 <body>
   <div class="container">
     <div class="grid">
-      <!-- COLUMNA IZQUIERDA: Conexión y Config -->
       <div>
         <div class="card">
           <h3>🔌 Conexión</h3>
@@ -792,16 +787,15 @@ function getHTML() {
           <h3>📊 Símbolo</h3>
           <select id="symbolSelect" onchange="changeSymbol()"></select>
           <h3 style="margin-top: 15px;">⏱️ Temporalidad</h3>
-          <div class="duration-selector">
-            <button class="duration-btn" onclick="setGranularity(0)">Ticks</button>
-            <button class="duration-btn active" onclick="setGranularity(15)">15s</button>
-            <button class="duration-btn" onclick="setGranularity(30)">30s</button>
-            <button class="duration-btn" onclick="setGranularity(60)">1min</button>
+          <div class="duration-selector" id="granularitySelector">
+            <button class="duration-btn" onclick="setGranularity(0, this)">Ticks</button>
+            <button class="duration-btn" onclick="setGranularity(15, this)">15s</button>
+            <button class="duration-btn active" onclick="setGranularity(30, this)">30s</button>
+            <button class="duration-btn" onclick="setGranularity(60, this)">1min</button>
           </div>
         </div>
       </div>
       
-      <!-- COLUMNA CENTRAL: Gráfico y Trading -->
       <div>
         <div class="card">
           <h3>📈 Gráfico - <span id="chartTitle">R_75 (60s)</span></h3>
@@ -837,7 +831,6 @@ function getHTML() {
         </div>
       </div>
       
-      <!-- COLUMNA DERECHA: Trades y Log -->
       <div>
         <div class="card">
           <h3>📋 Operaciones (<span id="activeCount">0</span> activas)</h3>
@@ -859,6 +852,8 @@ function getHTML() {
     let chart = null;
     let selectedDuration = 15;
     let selectedDurationUnit = 's';
+    let currentGranularity = 60;
+    let currentSymbol = 'R_75';
     
     ws.onopen = () => addLog('✅ Conectado al servidor', 'success');
     ws.onmessage = (e) => {
@@ -883,6 +878,15 @@ function getHTML() {
         if (data.trades) updateTrades(data.trades);
         if (data.logs) {
           data.logs.slice().reverse().forEach(entry => addLog(entry.msg, entry.type, false));
+        }
+        if (data.selectedSymbol) {
+          currentSymbol = data.selectedSymbol;
+          document.getElementById('symbolSelect').value = data.selectedSymbol;
+        }
+        if (data.granularity !== undefined) {
+          currentGranularity = data.granularity;
+          updateGranularityButtons(data.granularity);
+          updateChartTitle();
         }
       }
       else if (data.type === 'ACCOUNTS_LOADED') {
@@ -910,11 +914,13 @@ function getHTML() {
         updateTrades(data.trades);
       }
       else if (data.type === 'SYMBOL_CHANGED') {
-        document.getElementById('chartTitle').textContent = data.symbol + ' (' + (state.granularity === 0 ? 'ticks' : state.granularity + 's') + ')';
+        currentSymbol = data.symbol;
+        updateChartTitle();
       }
       else if (data.type === 'GRANULARITY_CHANGED') {
-        const label = data.granularity === 0 ? 'ticks' : data.granularity + 's';
-        document.getElementById('chartTitle').textContent = document.getElementById('symbolSelect').value + ' (' + label + ')';
+        currentGranularity = data.granularity;
+        updateGranularityButtons(data.granularity);
+        updateChartTitle();
       }
       else if (data.type === 'LOG') {
         addLog(data.entry.msg, data.entry.type);
@@ -947,7 +953,7 @@ function getHTML() {
         const option = document.createElement('option');
         option.value = sym.value;
         option.textContent = sym.label;
-        if (sym.value === 'R_75') option.selected = true;
+        if (sym.value === currentSymbol) option.selected = true;
         select.lastChild.appendChild(option);
       });
     }
@@ -1063,10 +1069,25 @@ function getHTML() {
       ws.send(JSON.stringify({ type: 'SET_SYMBOL', symbol }));
     }
     
-    function setGranularity(gran) {
-      document.querySelectorAll('.duration-selector:first-of-type .duration-btn').forEach(btn => btn.classList.remove('active'));
-      event.target.classList.add('active');
+    function setGranularity(gran, btn) {
+      document.querySelectorAll('#granularitySelector .duration-btn').forEach(b => b.classList.remove('active'));
+      btn.classList.add('active');
       ws.send(JSON.stringify({ type: 'SET_GRANULARITY', granularity: gran }));
+    }
+    
+    function updateGranularityButtons(gran) {
+      document.querySelectorAll('#granularitySelector .duration-btn').forEach(btn => {
+        btn.classList.remove('active');
+        const btnGran = btn.onclick.toString().match(/setGranularity\\((\\d+)/);
+        if (btnGran && parseInt(btnGran[1]) === gran) {
+          btn.classList.add('active');
+        }
+      });
+    }
+    
+    function updateChartTitle() {
+      const label = currentGranularity === 0 ? 'ticks' : currentGranularity + 's';
+      document.getElementById('chartTitle').textContent = currentSymbol + ' (' + label + ')';
     }
     
     function selectTradeDuration(btn) {
@@ -1081,15 +1102,16 @@ function getHTML() {
       ws.send(JSON.stringify({ type: 'TRADE', direction, duration: selectedDuration, durationUnit: selectedDurationUnit, stake }));
     }
     
+    // ✅ MODIFICADO: Cerrar sin confirmación
     function closeTrade(contractId) {
-      if (!confirm('¿Cerrar operación?')) return;
+      addLog('🔒 Cerrando operación: ' + contractId, 'warn');
       ws.send(JSON.stringify({ type: 'CLOSE_TRADE', contractId }));
     }
     
     setInterval(() => {
       if (ws.readyState === WebSocket.OPEN) ws.send(JSON.stringify({ type: 'PING' }));
     }, 30000);
-  </script>
+  <\/script>
 </body>
 </html>`;
 }
