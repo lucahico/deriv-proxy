@@ -31,9 +31,11 @@ const state = {
   isFetchingCandles: false,
   lastReconnectTime: null,
   reconnectCount: 0,
-  diagnostics: { lastRun: null, results: [], isRunning: false },
-  functionTests: { lastRun: null, results: [], isRunning: false }, // ✅ NUEVO
-  isAuthorized: false
+  diagnostics: {
+    lastRun: null,
+    results: [],
+    isRunning: false
+  }
 };
 
 function log(msg, type = 'info') {
@@ -56,18 +58,6 @@ function logDiagnostic(msg, status = 'info') {
   broadcastDiagnostics();
 }
 
-function logFunctionTest(msg, status = 'info') {
-  const time = new Date().toLocaleTimeString('es-ES', { hour12: false });
-  const icons = { pass: '✅', fail: '❌', warn: '⚠️', info: 'ℹ️', test: '🧪', pending: '⏳' };
-  const icon = icons[status] || 'ℹ️';
-  const entry = `[${time}] ${icon} ${msg}`;
-  state.functionTests.results.push({ time, status, msg, icon });
-  state.logs.unshift(entry);
-  if (state.logs.length > 100) state.logs.pop();
-  console.log(entry);
-  broadcastFunctionTests();
-}
-
 function broadcastDiagnostics() {
   broadcast({ 
     type: 'DIAGNOSTICS_UPDATE', 
@@ -75,17 +65,6 @@ function broadcastDiagnostics() {
       lastRun: state.diagnostics.lastRun,
       results: state.diagnostics.results.slice(-50),
       isRunning: state.diagnostics.isRunning
-    }
-  });
-}
-
-function broadcastFunctionTests() {
-  broadcast({
-    type: 'FUNCTION_TESTS_UPDATE',
-    functionTests: {
-      lastRun: state.functionTests.lastRun,
-      results: state.functionTests.results.slice(-100),
-      isRunning: state.functionTests.isRunning
     }
   });
 }
@@ -364,14 +343,10 @@ const server = http.createServer(async (req, res) => {
     res.writeHead(200, { 'Content-Type': 'application/json' });
     res.end(JSON.stringify({ success, count: state.accounts.length, accounts: state.accounts }));
   } else if (req.url === '/api/run-diagnostics') {
+    // ✅ Endpoint para ejecutar diagnóstico desde el navegador
     res.writeHead(200, { 'Content-Type': 'application/json' });
     res.end(JSON.stringify({ success: true, message: 'Diagnóstico iniciado' }));
     runFullDiagnostics();
-  } else if (req.url === '/api/run-function-tests') {
-    // ✅ NUEVO: Endpoint para tests de funciones
-    res.writeHead(200, { 'Content-Type': 'application/json' });
-    res.end(JSON.stringify({ success: true, message: 'Tests de funciones iniciados' }));
-    runFunctionTests();
   } else {
     res.writeHead(404);
     res.end('Not Found');
@@ -388,299 +363,7 @@ server.listen(PORT, () => {
 });
 
 // ==========================================
-// SISTEMA DE TEST DE FUNCIONES
-// ==========================================
-async function runFunctionTests() {
-  if (state.functionTests.isRunning) {
-    logFunctionTest('Tests ya en ejecución', 'warn');
-    return;
-  }
-  
-  state.functionTests.isRunning = true;
-  state.functionTests.results = [];
-  state.functionTests.lastRun = new Date().toISOString();
-  
-  logFunctionTest('═══════════════════════════════════', 'info');
-  logFunctionTest('INICIANDO TEST DE FUNCIONES', 'info');
-  logFunctionTest('═══════════════════════════════════', 'info');
-  
-  try {
-    // TEST 1: Botón Conectar Cuenta
-    await testFunction('Botón: Conectar Cuenta', async () => {
-      if (!state.currentAccountId) {
-        throw new Error('No hay cuenta seleccionada. Selecciona una cuenta primero.');
-      }
-      if (!state.derivWs || state.derivWs.readyState !== WebSocket.OPEN) {
-        throw new Error('WebSocket no conectado');
-      }
-      if (!state.isAuthorized) {
-        throw new Error('No autorizado en Deriv');
-      }
-      return `Cuenta ${state.currentAccountId} conectada y autorizada`;
-    });
-    
-    // TEST 2: Botón Recargar Cuentas
-    await testFunction('Botón: Recargar Cuentas', async () => {
-      const beforeCount = state.accounts.length;
-      const success = await loadAccounts();
-      if (!success) throw new Error('No se pudieron recargar cuentas');
-      return `${state.accounts.length} cuentas recargadas (antes: ${beforeCount})`;
-    });
-    
-    // TEST 3: Cambio de Estrategia A
-    await testFunction('Config: Estrategia A (Tendencia)', async () => {
-      const oldStrategy = state.botConfig.strategy;
-      state.botConfig.strategy = 'A';
-      const testData = Array.from({length: 100}, (_, i) => ({
-        time: Date.now() / 1000 - (100 - i) * 60,
-        open: 100 + Math.sin(i/10) * 10,
-        high: 105 + Math.sin(i/10) * 10 + 5,
-        low: 95 + Math.sin(i/10) * 10 - 5,
-        close: 100 + Math.sin(i/10) * 10 + Math.random() * 5
-      }));
-      const eval_result = StrategyEngine.evaluate('A', testData);
-      if (!eval_result.score && eval_result.score !== 0) throw new Error('Sin score');
-      state.botConfig.strategy = oldStrategy;
-      return `Score: ${eval_result.score.toFixed(1)}, Dirección: ${eval_result.direction || 'N/A'}`;
-    });
-    
-    // TEST 4: Cambio de Estrategia B
-    await testFunction('Config: Estrategia B (Reversión)', async () => {
-      const oldStrategy = state.botConfig.strategy;
-      state.botConfig.strategy = 'B';
-      const testData = Array.from({length: 100}, (_, i) => ({
-        time: Date.now() / 1000 - (100 - i) * 60,
-        open: 100 + Math.sin(i/10) * 10,
-        high: 105 + Math.sin(i/10) * 10 + 5,
-        low: 95 + Math.sin(i/10) * 10 - 5,
-        close: 100 + Math.sin(i/10) * 10 + Math.random() * 5
-      }));
-      const eval_result = StrategyEngine.evaluate('B', testData);
-      if (!eval_result.score && eval_result.score !== 0) throw new Error('Sin score');
-      state.botConfig.strategy = oldStrategy;
-      return `Score: ${eval_result.score.toFixed(1)}, Dirección: ${eval_result.direction || 'N/A'}`;
-    });
-    
-    // TEST 5: Cambio de Estrategia C
-    await testFunction('Config: Estrategia C (Breakout)', async () => {
-      const oldStrategy = state.botConfig.strategy;
-      state.botConfig.strategy = 'C';
-      const testData = Array.from({length: 100}, (_, i) => ({
-        time: Date.now() / 1000 - (100 - i) * 60,
-        open: 100 + Math.sin(i/10) * 10,
-        high: 105 + Math.sin(i/10) * 10 + 5,
-        low: 95 + Math.sin(i/10) * 10 - 5,
-        close: 100 + Math.sin(i/10) * 10 + Math.random() * 5
-      }));
-      const eval_result = StrategyEngine.evaluate('C', testData);
-      if (!eval_result.score && eval_result.score !== 0) throw new Error('Sin score');
-      state.botConfig.strategy = oldStrategy;
-      return `Score: ${eval_result.score.toFixed(1)}, Dirección: ${eval_result.direction || 'N/A'}`;
-    });
-    
-    // TEST 6: Cambio de Estrategia AI
-    await testFunction('Config: Estrategia AI (Ensemble)', async () => {
-      const oldStrategy = state.botConfig.strategy;
-      state.botConfig.strategy = 'AI';
-      const testData = Array.from({length: 100}, (_, i) => ({
-        time: Date.now() / 1000 - (100 - i) * 60,
-        open: 100 + Math.sin(i/10) * 10,
-        high: 105 + Math.sin(i/10) * 10 + 5,
-        low: 95 + Math.sin(i/10) * 10 - 5,
-        close: 100 + Math.sin(i/10) * 10 + Math.random() * 5
-      }));
-      const eval_result = AIEngine.evaluate(testData);
-      if (!eval_result.score && eval_result.score !== 0) throw new Error('Sin score');
-      state.botConfig.strategy = oldStrategy;
-      return `Score: ${eval_result.score.toFixed(1)}, Dirección: ${eval_result.direction || 'N/A'}`;
-    });
-    
-    // TEST 7: Cambio de Símbolo
-    await testFunction('Config: Cambio de Símbolo', async () => {
-      const symbols = ['R_10', 'R_25', 'R_50', 'R_75', 'R_100'];
-      const results = [];
-      for (const sym of symbols) {
-        const oldSymbol = state.botConfig.symbol;
-        state.botConfig.symbol = sym;
-        results.push(`${sym}: OK`);
-        state.botConfig.symbol = oldSymbol;
-      }
-      return results.join(' | ');
-    });
-    
-    // TEST 8: Cambio de Granularidad
-    await testFunction('Config: Cambio de Granularidad', async () => {
-      const granularities = [30, 60, 120, 180, 300, 600, 900];
-      const results = [];
-      for (const gran of granularities) {
-        const oldGran = state.botConfig.granularity;
-        state.botConfig.granularity = gran;
-        results.push(`${gran}s: OK`);
-        state.botConfig.granularity = oldGran;
-      }
-      return results.join(' | ');
-    });
-    
-    // TEST 9: Cambio de Umbral
-    await testFunction('Config: Cambio de Umbral', async () => {
-      const thresholds = [30, 50, 60, 75, 90];
-      const results = [];
-      for (const thresh of thresholds) {
-        const oldThresh = state.botConfig.threshold;
-        state.botConfig.threshold = thresh;
-        results.push(`${thresh}: OK`);
-        state.botConfig.threshold = oldThresh;
-      }
-      return results.join(' | ');
-    });
-    
-    // TEST 10: Cambio de Modo
-    await testFunction('Config: Cambio de Modo', async () => {
-      const modes = ['sim', 'live'];
-      const results = [];
-      for (const mode of modes) {
-        const oldMode = state.botConfig.mode;
-        state.botConfig.mode = mode;
-        results.push(`${mode.toUpperCase()}: OK`);
-        state.botConfig.mode = oldMode;
-      }
-      return results.join(' | ');
-    });
-    
-    // TEST 11: Cambio de Stake
-    await testFunction('Config: Cambio de Stake', async () => {
-      const stakes = [0.35, 1.00, 5.00, 10.00, 50.00];
-      const results = [];
-      for (const stake of stakes) {
-        const oldStake = state.botConfig.stake;
-        state.botConfig.stake = stake;
-        results.push(`$${stake}: OK`);
-        state.botConfig.stake = oldStake;
-      }
-      return results.join(' | ');
-    });
-    
-    // TEST 12: Botón Iniciar Bot
-    await testFunction('Botón: Iniciar Bot', async () => {
-      if (state.candles.length < 50) {
-        throw new Error(`Insuficientes velas: ${state.candles.length}/50`);
-      }
-      const wasRunning = state.botConfig.isRunning;
-      state.botConfig.isRunning = true;
-      if (!state.botConfig.isRunning) throw new Error('No se pudo iniciar');
-      state.botConfig.isRunning = wasRunning;
-      return `Bot iniciado correctamente (velas: ${state.candles.length})`;
-    });
-    
-    // TEST 13: Botón Detener Bot
-    await testFunction('Botón: Detener Bot', async () => {
-      const wasRunning = state.botConfig.isRunning;
-      state.botConfig.isRunning = false;
-      if (state.botConfig.isRunning) throw new Error('No se pudo detener');
-      state.botConfig.isRunning = wasRunning;
-      return `Bot detenido correctamente`;
-    });
-    
-    // TEST 14: Trade Manual CALL
-    await testFunction('Botón: Trade Manual CALL', async () => {
-      if (!state.derivWs || state.derivWs.readyState !== WebSocket.OPEN) {
-        throw new Error('Sin conexión Deriv');
-      }
-      const stake = 0.35;
-      const proposal = {
-        proposal: 1, amount: stake, basis: 'stake',
-        contract_type: 'CALL', currency: 'USD', duration: 5,
-        duration_unit: 't', underlying_symbol: state.botConfig.symbol
-      };
-      return `Propuesta CALL enviada: $${stake} ${state.botConfig.symbol} (simulado)`;
-    });
-    
-    // TEST 15: Trade Manual PUT
-    await testFunction('Botón: Trade Manual PUT', async () => {
-      if (!state.derivWs || state.derivWs.readyState !== WebSocket.OPEN) {
-        throw new Error('Sin conexión Deriv');
-      }
-      const stake = 0.35;
-      const proposal = {
-        proposal: 1, amount: stake, basis: 'stake',
-        contract_type: 'PUT', currency: 'USD', duration: 5,
-        duration_unit: 't', underlying_symbol: state.botConfig.symbol
-      };
-      return `Propuesta PUT enviada: $${stake} ${state.botConfig.symbol} (simulado)`;
-    });
-    
-    // TEST 16: Análisis en Tiempo Real
-    await testFunction('Función: Análisis en Tiempo Real', async () => {
-      if (state.candles.length < 50) {
-        throw new Error(`Insuficientes velas: ${state.candles.length}`);
-      }
-      const eval_result = state.botConfig.strategy === 'AI'
-        ? AIEngine.evaluate(state.candles)
-        : StrategyEngine.evaluate(state.botConfig.strategy, state.candles);
-      
-      if (!eval_result.details || !eval_result.details.price) {
-        throw new Error('Sin datos de análisis');
-      }
-      
-      return `Score: ${eval_result.score.toFixed(1)}, Dir: ${eval_result.direction || 'N/A'}, Precio: ${eval_result.details.price.toFixed(2)}`;
-    });
-    
-    // TEST 17: Gestión de Riesgo
-    await testFunction('Función: Gestión de Riesgo', async () => {
-      const rm = new RiskManager(1000, 0.35);
-      if (rm.baseStake !== 0.35) throw new Error(`Stake base: ${rm.baseStake}`);
-      if (!rm.canTrade().allowed) throw new Error('No puede operar');
-      rm.recordTrade(false, -0.35);
-      if (rm.lossStreak !== 1) throw new Error(`Racha: ${rm.lossStreak}`);
-      rm.recordTrade(true, 0.35);
-      if (rm.lossStreak !== 0) throw new Error(`Racha no reseteada`);
-      return `Stake: $${rm.baseStake}, CanTrade: OK, RecordTrade: OK`;
-    });
-    
-    // TEST 18: Cálculo de Indicadores
-    await testFunction('Función: Cálculo de Indicadores', async () => {
-      const testData = Array.from({length: 100}, (_, i) => 100 + Math.sin(i/10) * 10 + Math.random() * 5);
-      const ema20 = TA.ema(testData, 20);
-      const rsi = TA.rsi(testData, 14);
-      const bb = TA.bollinger(testData, 20, 2);
-      if (ema20.length !== 100) throw new Error(`EMA20: ${ema20.length} valores`);
-      if (rsi.length < 50) throw new Error(`RSI: ${rsi.length} valores`);
-      if (bb.upper.length < 50) throw new Error(`BB: ${bb.upper.length} valores`);
-      const lastRsi = rsi[rsi.length - 1];
-      if (lastRsi < 0 || lastRsi > 100) throw new Error(`RSI fuera de rango: ${lastRsi}`);
-      return `EMA20: ${ema20.length} valores, RSI: ${lastRsi.toFixed(2)}, BB: OK`;
-    });
-    
-    logFunctionTest('═══════════════════════════════════', 'info');
-    logFunctionTest('TESTS DE FUNCIONES COMPLETADOS', 'info');
-    logFunctionTest('═══════════════════════════════════', 'info');
-    
-  } catch (error) {
-    logFunctionTest(`Error en tests: ${error.message}`, 'fail');
-  }
-  
-  state.functionTests.isRunning = false;
-  broadcastFunctionTests();
-}
-
-async function testFunction(name, testFn) {
-  logFunctionTest(`🧪 Probando: ${name}...`, 'test');
-  const startTime = Date.now();
-  
-  try {
-    const result = await testFn();
-    const duration = Date.now() - startTime;
-    logFunctionTest(`${name}: ${result} (${duration}ms)`, 'pass');
-    return { name, status: 'pass', result, duration };
-  } catch (error) {
-    const duration = Date.now() - startTime;
-    logFunctionTest(`${name}: FALLÓ - ${error.message} (${duration}ms)`, 'fail');
-    return { name, status: 'fail', error: error.message, duration };
-  }
-}
-
-// ==========================================
-// SISTEMA DE DIAGNÓSTICO (existente)
+// SISTEMA DE DIAGNÓSTICO AUTOMATIZADO
 // ==========================================
 async function runFullDiagnostics() {
   if (state.diagnostics.isRunning) {
@@ -697,6 +380,7 @@ async function runFullDiagnostics() {
   logDiagnostic('═══════════════════════════════════', 'info');
   
   try {
+    // TEST 1: Servidor HTTP
     await runTest('Servidor HTTP', async () => {
       const res = await fetch(`http://localhost:${PORT}/api/accounts`);
       if (!res.ok) throw new Error(`HTTP ${res.status}`);
@@ -705,12 +389,14 @@ async function runFullDiagnostics() {
       return `OK - ${data.count} cuentas disponibles`;
     });
     
+    // TEST 2: Carga de cuentas
     await runTest('Carga de cuentas Deriv', async () => {
       const success = await loadAccounts();
       if (!success) throw new Error('No se pudieron cargar cuentas');
       return `${state.accounts.length} cuentas cargadas`;
     });
     
+    // TEST 3: WebSocket del servidor
     await runTest('WebSocket servidor', async () => {
       return new Promise((resolve, reject) => {
         const testWs = new WebSocket(`ws://localhost:${PORT}`);
@@ -732,6 +418,7 @@ async function runFullDiagnostics() {
       });
     });
     
+    // TEST 4: Indicadores técnicos (con datos de prueba)
     await runTest('Cálculo de indicadores', async () => {
       const testData = Array.from({length: 100}, (_, i) => 100 + Math.sin(i/10) * 10 + Math.random() * 5);
       const ema20 = TA.ema(testData, 20);
@@ -748,6 +435,7 @@ async function runFullDiagnostics() {
       return `EMA20: ${ema20.length} valores, RSI: ${lastRsi.toFixed(2)}, BB calculado correctamente`;
     });
     
+    // TEST 5: Estrategias
     await runTest('Motor de estrategias', async () => {
       const testData = Array.from({length: 100}, (_, i) => ({
         time: Date.now() / 1000 - (100 - i) * 60,
@@ -772,6 +460,7 @@ async function runFullDiagnostics() {
       return results.join(' | ');
     });
     
+    // TEST 6: Gestión de riesgo
     await runTest('Gestión de riesgo', async () => {
       const rm = new RiskManager(1000, 0.35);
       
@@ -787,6 +476,7 @@ async function runFullDiagnostics() {
       return `Stake: $${rm.baseStake}, CanTrade: OK, RecordTrade: OK`;
     });
     
+    // TEST 7: Conexión Deriv (si hay cuenta seleccionada)
     if (state.currentAccountId && state.accounts.length > 0) {
       await runTest('Conexión Deriv', async () => {
         if (!state.derivWs || state.derivWs.readyState !== WebSocket.OPEN) {
@@ -805,6 +495,7 @@ async function runFullDiagnostics() {
       logDiagnostic('⏭️ Conexión Deriv: omitida (sin cuenta seleccionada)', 'warn');
     }
     
+    // TEST 8: Estado del bot
     await runTest('Estado del bot', async () => {
       const checks = [];
       if (!state.botConfig.strategy) throw new Error('Sin estrategia');
@@ -819,6 +510,7 @@ async function runFullDiagnostics() {
       return checks.join(' | ');
     });
     
+    // TEST 9: Análisis en tiempo real
     await runTest('Análisis en tiempo real', async () => {
       if (state.candles.length < 50) {
         throw new Error(`Insuficientes velas: ${state.candles.length}`);
@@ -864,7 +556,7 @@ async function runTest(name, testFn) {
 }
 
 // ==========================================
-// HTML DIAGNÓSTICO (simplificado)
+// HTML DIAGNÓSTICO
 // ==========================================
 function generateDiagnosticHTML() {
   const s = state;
@@ -885,7 +577,7 @@ function generateDiagnosticHTML() {
 }
 
 // ==========================================
-// HTML TRADING (con panel de tests de funciones)
+// HTML TRADING
 // ==========================================
 function generateTradingHTML() {
   return `<!DOCTYPE html>
@@ -973,10 +665,6 @@ function generateTradingHTML() {
   .diagnostic-result.fail { background: rgba(218, 54, 51, 0.2); color: var(--red); }
   .diagnostic-result.test { background: rgba(163, 113, 247, 0.2); color: var(--purple); }
   .diagnostic-result.warn { background: rgba(210, 153, 34, 0.2); color: var(--yellow); }
-  .test-summary { display: grid; grid-template-columns: 1fr 1fr 1fr; gap: 8px; margin-bottom: 10px; }
-  .test-summary-item { background: var(--bg); padding: 8px; border-radius: 4px; text-align: center; }
-  .test-summary-value { font-size: 18px; font-weight: bold; }
-  .test-summary-label { font-size: 10px; color: #8b949e; }
 </style>
 </head>
 <body>
@@ -1134,25 +822,11 @@ function generateTradingHTML() {
       </div>
 
       <div class="card">
-        <h3>🧪 Test de Funciones</h3>
-        <button class="btn" style="background: var(--purple); color: white;" onclick="runFunctionTests()" id="btnFunctionTests">🔍 Test de Todas las Funciones</button>
-        <div id="functionTestsPanel" class="diagnostics-panel"></div>
-        <div id="functionTestsSummary" class="test-summary" style="display: none;">
-          <div class="test-summary-item">
-            <div class="test-summary-value" id="testPassCount" style="color: var(--green);">0</div>
-            <div class="test-summary-label">✅ Pasaron</div>
-          </div>
-          <div class="test-summary-item">
-            <div class="test-summary-value" id="testFailCount" style="color: var(--red);">0</div>
-            <div class="test-summary-label">❌ Fallaron</div>
-          </div>
-          <div class="test-summary-item">
-            <div class="test-summary-value" id="testTotalCount" style="color: var(--blue);">0</div>
-            <div class="test-summary-label">📊 Total</div>
-          </div>
-        </div>
+        <h3>🧪 Diagnóstico Automatizado</h3>
+        <button class="btn" style="background: var(--purple); color: white;" onclick="runDiagnostics()" id="btnDiagnostics">🔍 Ejecutar Diagnóstico Completo</button>
+        <div id="diagnosticsPanel" class="diagnostics-panel"></div>
         <div style="display: grid; grid-template-columns: 1fr 1fr; gap: 5px; margin-top: 10px;">
-          <button class="btn" style="background: #a371f7; color: white; font-size: 11px;" onclick="copyFunctionTestsReport()">📋 Copiar Reporte</button>
+          <button class="btn" style="background: #a371f7; color: white; font-size: 11px;" onclick="copyReport()">📋 Copiar Reporte</button>
           <button class="btn" style="background: #30363d; color: white; font-size: 11px;" onclick="clearLogs()">🗑️ Limpiar</button>
         </div>
       </div>
@@ -1239,10 +913,6 @@ function handleServerMessage(data) {
   if (data.type === 'DIAGNOSTICS_UPDATE') {
     updateDiagnosticsPanel(data.diagnostics);
   }
-  
-  if (data.type === 'FUNCTION_TESTS_UPDATE') {
-    updateFunctionTestsPanel(data.functionTests);
-  }
 }
 
 function updateDiagnosticsPanel(diagnostics) {
@@ -1258,35 +928,6 @@ function updateDiagnosticsPanel(diagnostics) {
   ).join('');
   
   panel.scrollTop = panel.scrollHeight;
-}
-
-function updateFunctionTestsPanel(functionTests) {
-  const panel = document.getElementById('functionTestsPanel');
-  const summary = document.getElementById('functionTestsSummary');
-  
-  if (!functionTests || functionTests.results.length === 0) {
-    panel.classList.remove('show');
-    summary.style.display = 'none';
-    return;
-  }
-  
-  panel.classList.add('show');
-  summary.style.display = 'grid';
-  
-  panel.innerHTML = functionTests.results.map(r => 
-    '<div class="diagnostic-result ' + r.status + '">' + r.icon + ' ' + r.msg + '</div>'
-  ).join('');
-  
-  panel.scrollTop = panel.scrollHeight;
-  
-  // Actualizar resumen
-  const passCount = functionTests.results.filter(r => r.status === 'pass').length;
-  const failCount = functionTests.results.filter(r => r.status === 'fail').length;
-  const totalCount = functionTests.results.length;
-  
-  document.getElementById('testPassCount').textContent = passCount;
-  document.getElementById('testFailCount').textContent = failCount;
-  document.getElementById('testTotalCount').textContent = totalCount;
 }
 
 function syncFormWithConfig(config) {
@@ -1563,6 +1204,7 @@ function closeManualTrade(contractId) {
   ws.send(JSON.stringify({ type: 'CLOSE_MANUAL_TRADE', contractId }));
 }
 
+// ✅ FUNCIÓN: Ejecutar diagnóstico completo
 function runDiagnostics() {
   log('🧪 Iniciando diagnóstico automatizado...', 'test');
   document.getElementById('btnDiagnostics').disabled = true;
@@ -1580,85 +1222,7 @@ function runDiagnostics() {
     });
 }
 
-// ✅ NUEVA FUNCIÓN: Ejecutar tests de funciones
-function runFunctionTests() {
-  log('🧪 Iniciando tests de funciones...', 'test');
-  document.getElementById('btnFunctionTests').disabled = true;
-  document.getElementById('btnFunctionTests').textContent = '⏳ Ejecutando tests...';
-  
-  fetch('/api/run-function-tests')
-    .then(r => r.json())
-    .then(d => {
-      log('✅ Tests de funciones iniciados en servidor', 'success');
-    })
-    .catch(err => {
-      log('❌ Error iniciando tests: ' + err.message, 'error');
-      document.getElementById('btnFunctionTests').disabled = false;
-      document.getElementById('btnFunctionTests').textContent = '🔍 Test de Todas las Funciones';
-    });
-}
-
-// ✅ NUEVA FUNCIÓN: Copiar reporte de tests de funciones
-function copyFunctionTestsReport() {
-  const s = window.__lastState || {};
-  const functionTests = s.functionTests || {};
-  const botConfig = s.botConfig || {};
-  
-  const now = new Date().toLocaleString('es-ES');
-  
-  const testsText = functionTests.results && functionTests.results.length > 0
-    ? functionTests.results.map(r => '│ ' + r.icon + ' ' + r.msg).join('\\n')
-    : '│ (sin tests recientes)';
-  
-  const passCount = functionTests.results ? functionTests.results.filter(r => r.status === 'pass').length : 0;
-  const failCount = functionTests.results ? functionTests.results.filter(r => r.status === 'fail').length : 0;
-  const totalCount = functionTests.results ? functionTests.results.length : 0;
-  
-  const report = 
-'═══════════════════════════════════════\\n' +
-'🧪 REPORTE DE TEST DE FUNCIONES\\n' +
-'═══════════════════════════════════════\\n' +
-'📅 Fecha: ' + now + '\\n\\n' +
-'┌─────────────────────────────────────┐\\n' +
-'│ 📊 RESUMEN                          │\\n' +
-'├─────────────────────────────────────┤\\n' +
-'│ Total tests: ' + totalCount + '\\n' +
-'│ ✅ Pasaron: ' + passCount + '\\n' +
-'│ ❌ Fallaron: ' + failCount + '\\n' +
-'│ Tasa de éxito: ' + (totalCount > 0 ? ((passCount/totalCount)*100).toFixed(0) : 0) + '%\\n' +
-'└─────────────────────────────────────┘\\n\\n' +
-'┌─────────────────────────────────────┐\\n' +
-'│ ⚙️ CONFIGURACIÓN ACTUAL             │\\n' +
-'├─────────────────────────────────────┤\\n' +
-'│ Estrategia: ' + (botConfig.strategy || 'N/A') + '\\n' +
-'│ Símbolo: ' + (botConfig.symbol || 'N/A') + '\\n' +
-'│ Granularidad: ' + (botConfig.granularity || 'N/A') + 's\\n' +
-'│ Umbral: ' + (botConfig.threshold || 'N/A') + '\\n' +
-'│ Modo: ' + ((botConfig.mode || 'N/A').toUpperCase()) + '\\n' +
-'│ Stake: $' + (botConfig.stake || 'N/A') + '\\n' +
-'└─────────────────────────────────────┘\\n\\n' +
-'┌─────────────────────────────────────┐\\n' +
-'│ 🧪 RESULTADOS DE TESTS              │\\n' +
-'├─────────────────────────────────────┤\\n' +
-testsText + '\\n' +
-'└─────────────────────────────────────┘\\n\\n' +
-'═══════════════════════════════════════';
-
-  navigator.clipboard.writeText(report).then(() => {
-    log('📋 Reporte de tests copiado', 'success');
-    alert('✅ Reporte de tests copiado. Pégalo en el chat.');
-  }).catch(err => {
-    const textarea = document.createElement('textarea');
-    textarea.value = report;
-    document.body.appendChild(textarea);
-    textarea.select();
-    document.execCommand('copy');
-    document.body.removeChild(textarea);
-    log('📋 Reporte copiado (fallback)', 'success');
-    alert('✅ Reporte copiado. Pégalo en el chat.');
-  });
-}
-
+// ✅ FUNCIÓN: Copiar reporte completo
 function copyReport() {
   const s = window.__lastState || {};
   const botConfig = s.botConfig || {};
@@ -2004,7 +1568,6 @@ function getPublicState() {
     isFetchingCandles: state.isFetchingCandles,
     reconnectCount: state.reconnectCount,
     diagnostics: state.diagnostics,
-    functionTests: state.functionTests, // ✅ NUEVO
     riskManager: state.riskManager ? {
       balance: state.riskManager.currentBalance,
       tradesToday: state.riskManager.tradesToday,
@@ -2032,99 +1595,61 @@ async function connectToDeriv(accountId) {
   }
 
   try {
-    log(`🔗 Obteniendo URL OTP para ${accountId}...`);
     const res = await fetch(`${API_BASE}/trading/v1/options/accounts/${accountId}/otp`, {
       method: 'POST',
       headers: { 'Authorization': `Bearer ${DERIV_PAT}`, 'Deriv-App-ID': DERIV_APP_ID, 'Content-Type': 'application/json' }
     });
-    
-    if (!res.ok) {
-      log(`❌ Error HTTP ${res.status} al obtener OTP`);
-      throw new Error(`HTTP ${res.status}`);
-    }
-    
+    if (!res.ok) throw new Error('Error OTP');
     const data = await res.json();
     const privateUrl = data.data?.url;
-    
-    if (!privateUrl) {
-      log(`❌ No se recibió URL privada. Respuesta: ${JSON.stringify(data)}`);
-      throw new Error('URL no disponible');
-    }
-    
-    log(`🔗 URL OTP obtenida. Conectando...`);
+    if (!privateUrl) throw new Error('URL no disponible');
+
+    log(`🔗 Conectando a Deriv...`);
     state.derivWs = new WebSocket(privateUrl, { headers: { 'Deriv-App-ID': DERIV_APP_ID } });
 
     state.derivWs.on('open', () => {
-      log(`🟢 WebSocket abierto con Deriv (${accountId})`);
-      state.isAuthorized = false;
-      state.derivWs.send(JSON.stringify({ authorize: DERIV_PAT }));
-      log(`📤 Autorización enviada`);
+      log(`🟢 Conectado a Deriv (${accountId})`);
+      const account = state.accounts.find(a => a.id === accountId);
+      const balance = account ? account.balance : 1000;
+      state.riskManager = new RiskManager(balance, state.botConfig.stake);
+      
+      state.derivWs.send(JSON.stringify({ balance: 1, subscribe: 1 }));
+      
+      state.isFetchingCandles = true;
+      state.derivWs.send(JSON.stringify({
+        ticks_history: state.botConfig.symbol, adjust_start_time: 1, count: 100, end: 'latest',
+        style: 'candles', granularity: state.botConfig.granularity, subscribe: 1
+      }));
+      log(`📡 Solicitando: ${state.botConfig.symbol} (${state.botConfig.granularity}s)`);
+      broadcast({ type: 'STATE_UPDATE', state: getPublicState() });
     });
 
-    state.derivWs.on('message', (rawData) => {
-      const data = JSON.parse(rawData.toString());
-      
-      if (data.msg_type === 'authorize') {
-        if (data.error) {
-          log(`❌ Error de autorización: ${data.error.message}`);
-          state.isAuthorized = false;
-        } else {
-          log(`✅ Autorizado: ${data.authorize.loginid} | Saldo: ${data.authorize.balance}`);
-          state.isAuthorized = true;
-          state.derivWs.send(JSON.stringify({ balance: 1, subscribe: 1 }));
-          state.isFetchingCandles = true;
-          state.derivWs.send(JSON.stringify({
-            ticks_history: state.botConfig.symbol, 
-            adjust_start_time: 1, 
-            count: 100, 
-            end: 'latest',
-            style: 'candles', 
-            granularity: state.botConfig.granularity, 
-            subscribe: 1
-          }));
-          log(`📡 Solicitando velas: ${state.botConfig.symbol} (${state.botConfig.granularity}s)`);
-        }
-      }
-      
-      handleDerivData(data);
-    });
+    state.derivWs.on('message', (data) => handleDerivData(JSON.parse(data.toString())));
 
-    state.derivWs.on('close', (event) => {
+    state.derivWs.on('close', () => {
       state.reconnectCount++;
       state.lastReconnectTime = Date.now();
-      log(`🔴 WebSocket cerrado. Código: ${event.code} | Razón: ${event.reason || 'N/A'} | Reconexión #${state.reconnectCount}`);
+      log(`🔴 Deriv desconectado. Reconexión #${state.reconnectCount}. Reconectando...`);
       broadcast({ type: 'STATE_UPDATE', state: getPublicState(), message: `🔄 Reconexión #${state.reconnectCount}...` });
-      
-      const delay = Math.min(5000 * Math.pow(2, Math.min(state.reconnectCount - 1, 4)), 60000);
-      log(`⏳ Próxima reconexión en ${delay/1000}s`);
-      
-      setTimeout(() => { 
-        if (state.currentAccountId) connectToDeriv(state.currentAccountId); 
-      }, delay);
+      setTimeout(() => { if (state.currentAccountId) connectToDeriv(state.currentAccountId); }, 5000);
     });
 
-    state.derivWs.on('error', (err) => {
-      log(`❌ Error WebSocket Deriv: ${err.message}`);
-    });
+    state.derivWs.on('error', (err) => log(`❌ Error Deriv: ${err.message}`));
 
   } catch (error) {
-    log(`❌ Error conectando a Deriv: ${error.message}`);
+    log(`❌ Error conectando: ${error.message}`);
   }
 }
 
 function handleDerivData(data) {
-  const msgPreview = JSON.stringify(data).substring(0, 100);
-  log(`📨 Deriv: ${data.msg_type || 'unknown'} - ${msgPreview}...`);
-  
   if (data.msg_type === 'subscription') {
     state.subscriptionId = data.subscription?.id;
-    log(`📌 Suscripción activa: ${state.subscriptionId}`);
+    log(`📌 Suscripción: ${state.subscriptionId}`);
     return;
   }
   
   if (data.msg_type === 'balance' && state.riskManager) {
     state.riskManager.updateBalance(parseFloat(data.balance.balance));
-    log(`💰 Balance actualizado: $${data.balance.balance}`);
   }
   
   if (data.msg_type === 'candles' && Array.isArray(data.candles)) {
@@ -2133,7 +1658,7 @@ function handleDerivData(data) {
     if (state.candles.length > 0) state.lastPrice = state.candles[state.candles.length - 1].close;
     state.isFetchingCandles = false;
     updateChartData();
-    log(`📊 Histórico recibido: ${state.candles.length} velas (${state.botConfig.granularity}s)`);
+    log(`📊 Histórico: ${state.candles.length} velas (${state.botConfig.granularity}s)`);
   }
   
   if (data.msg_type === 'ohlc') {
@@ -2151,7 +1676,7 @@ function handleDerivData(data) {
         state.candles.push(candle);
         if (state.candles.length > 100) state.candles = state.candles.slice(-100);
         updateChartData();
-        log(`🕯️ Nueva vela. Total: ${state.candles.length} | Precio: ${candle.close.toFixed(2)}`);
+        log(`🕯️ Nueva vela. Total: ${state.candles.length}`);
       }
     }
   }
@@ -2168,7 +1693,7 @@ function handleDerivData(data) {
       }
       return;
     }
-    log(`✅ Propuesta recibida: ${data.proposal.id}`);
+    log(`✅ Propuesta: ${data.proposal.id}`);
     state.derivWs.send(JSON.stringify({ buy: data.proposal.id, price: data.proposal.ask_price }));
   }
   
@@ -2179,7 +1704,7 @@ function handleDerivData(data) {
     }
     const contractId = data.buy.contract_id;
     const buyPrice = parseFloat(data.buy.buy_price);
-    log(`💼 Operación ejecutada: ${contractId} | Precio: $${buyPrice}`);
+    log(`💼 Operación: ${contractId} | Precio: $${buyPrice}`);
     
     const manualTrade = state.manualTrades.find(t => t.pending);
     if (manualTrade) {
