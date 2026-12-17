@@ -24,7 +24,7 @@ const state = {
   
   // Trading
   selectedSymbol: 'R_75',
-  granularity: 60, // segundos (0 = ticks)
+  granularity: 60,
   candles: [],
   subscriptionId: null,
   lastPrice: 0,
@@ -38,16 +38,24 @@ const state = {
   bbMid: [],
   rsi: [],
   
-  // Temperatura (0-100)
+  // 🆕 NUEVA LÓGICA: Temperatura basada en reversión a la media
   temperature: 0,
-  temperatureDirection: null, // 'CALL' o 'PUT'
+  temperatureDirection: null,
+  lastSignalTime: 0,      // Timestamp de última señal
+  signalCooldown: 30000,   // 30 segundos entre operaciones
+  
+  // 🆕 Historial de señales (para verificar si funciona)
+  signalHistory: [],       // Últimas 20 señales con resultado
+  totalSignals: 0,
+  correctSignals: 0,
   
   // Operaciones
   activeTrades: [],
   tradeCounter: 0,
   
-  // Estrategia
-  strategy: 'trend_follow'
+  // 🆕 Estado del mercado
+  marketState: 'neutral',  // 'trending_up', 'trending_down', 'ranging', 'volatile'
+  volatility: 0
 };
 
 // ==========================================
@@ -132,61 +140,147 @@ const TA = {
       lower.push(mean - mult * std);
     }
     return { upper, lower, mid };
+  },
+  
+  // 🆕 ATR para medir volatilidad
+  atr: (highs, lows, closes, period = 14) => {
+    if (closes.length < period + 1) return [];
+    let tr = [highs[0] - lows[0]];
+    for (let i = 1; i < closes.length; i++) {
+      tr.push(Math.max(
+        highs[i] - lows[i],
+        Math.abs(highs[i] - closes[i - 1]),
+        Math.abs(lows[i] - closes[i - 1])
+      ));
+    }
+    // EMA del TR
+    const k = 2 / (period + 1);
+    let atrArray = [tr[0]];
+    for (let i = 1; i < tr.length; i++) {
+      atrArray.push(tr[i] * k + atrArray[i - 1] * (1 - k));
+    }
+    return atrArray;
   }
 };
 
 // ==========================================
-// CÁLCULO DE TEMPERATURA
+// 🆕 NUEVA LÓGICA: REVERSIÓN A LA MEDIA
 // ==========================================
 function calculateTemperature() {
   if (state.candles.length < 50) {
     state.temperature = 0;
     state.temperatureDirection = null;
+    state.marketState = 'neutral';
     return;
   }
   
   const closes = state.candles.map(c => c.close);
+  const highs = state.candles.map(c => c.high);
+  const lows = state.candles.map(c => c.low);
   const lastClose = closes[closes.length - 1];
   const lastEma20 = state.ema20[state.ema20.length - 1];
   const lastEma50 = state.ema50[state.ema50.length - 1];
   const lastRsi = state.rsi[state.rsi.length - 1] || 50;
   const lastBBUpper = state.bbUpper[state.bbUpper.length - 1];
   const lastBBLower = state.bbLower[state.bbLower.length - 1];
-  const mid = lastBBMid();
+  const mid = state.bbMid.length > 0 ? state.bbMid[state.bbMid.length - 1] : lastClose;
   
-  let callSignals = 0;
-  let putSignals = 0;
+  // 🆕 Calcular volatilidad (ATR)
+  const atrValues = TA.atr(highs, lows, closes, 14);
+  const lastATR = atrValues[atrValues.length - 1] || 0;
+  state.volatility = lastATR;
+  const volatilityRatio = lastATR / lastClose; // % de volatilidad
   
-  // Señales CALL
-  if (lastClose > lastEma20 && lastEma20 > lastEma50) callSignals++;
-  if (lastRsi > 50 && lastRsi < 70) callSignals++;
-  if (lastClose > mid) callSignals++;
-  
-  // Señales PUT
-  if (lastClose < lastEma20 && lastEma20 < lastEma50) putSignals++;
-  if (lastRsi < 50 && lastRsi > 30) putSignals++;
-  if (lastClose < mid) putSignals++;
-  
-  let score = 0;
-  let direction = null;
-  
-  if (callSignals > putSignals) {
-    direction = 'CALL';
-    score = (callSignals / 3) * 100;
-  } else if (putSignals > callSignals) {
-    direction = 'PUT';
-    score = (putSignals / 3) * 100;
+  // 🆕 Determinar estado del mercado
+  const emaSpread = Math.abs(lastEma20 - lastEma50) / lastClose;
+  if (emaSpread > 0.002) {
+    state.marketState = lastEma20 > lastEma50 ? 'trending_up' : 'trending_down';
+  } else if (volatilityRatio > 0.005) {
+    state.marketState = 'volatile';
   } else {
-    direction = null;
-    score = 0;
+    state.marketState = 'ranging';
   }
   
-  state.temperature = Math.round(score);
+  // ==========================================
+  // 🆕 LÓGICA DE REVERSIÓN A LA MEDIA
+  // ==========================================
+  // En mercados pseudoaleatorios, funciona mejor apostar CONTRA los extremos
+  
+  let callScore = 0;  // Puntos a favor de CALL (reversión desde mínimos)
+  let putScore = 0;   // Puntos a favor de PUT (reversión desde máximos)
+  
+  // Señal 1: Posición respecto a Bandas de Bollinger (peso: 40%)
+  const bbPosition = (lastClose - lastBBLower) / (lastBBUpper - lastBBLower);
+  // bbPosition: 0 = en banda inferior, 0.5 = en media, 1 = en banda superior
+  
+  if (bbPosition < 0.1) {
+    // Precio muy cerca de banda inferior → CALL (reversión al alza)
+    callScore += 40;
+  } else if (bbPosition > 0.9) {
+    // Precio muy cerca de banda superior → PUT (reversión a la baja)
+    putScore += 40;
+  } else if (bbPosition < 0.3) {
+    callScore += 20;
+  } else if (bbPosition > 0.7) {
+    putScore += 20;
+  }
+  
+  // Señal 2: RSI en extremos (peso: 35%)
+  if (lastRsi < 25) {
+    // RSI muy bajo → agotamiento bajista → CALL
+    callScore += 35;
+  } else if (lastRsi > 75) {
+    // RSI muy alto → agotamiento alcista → PUT
+    putScore += 35;
+  } else if (lastRsi < 35) {
+    callScore += 15;
+  } else if (lastRsi > 65) {
+    putScore += 15;
+  }
+  
+  // Señal 3: Distancia a la media (peso: 25%)
+  const distanceFromMid = (lastClose - mid) / mid;
+  if (distanceFromMid < -0.003) {
+    // Precio muy por debajo de la media → CALL
+    callScore += 25;
+  } else if (distanceFromMid > 0.003) {
+    // Precio muy por encima de la media → PUT
+    putScore += 25;
+  }
+  
+  // 🆕 Penalización si el mercado está en tendencia fuerte
+  // (la reversión funciona mal en tendencias fuertes)
+  if (state.marketState === 'trending_up' && putScore > callScore) {
+    putScore *= 0.5; // Reducir confianza en PUT durante tendencia alcista
+  }
+  if (state.marketState === 'trending_down' && callScore > putScore) {
+    callScore *= 0.5; // Reducir confianza en CALL durante tendencia bajista
+  }
+  
+  // 🆕 Penalización si hay alta volatilidad
+  if (volatilityRatio > 0.008) {
+    callScore *= 0.7;
+    putScore *= 0.7;
+  }
+  
+  // Determinar dirección y temperatura
+  let direction = null;
+  let maxScore = Math.max(callScore, putScore);
+  
+  if (callScore > putScore && callScore >= 30) {
+    direction = 'CALL';
+  } else if (putScore > callScore && putScore >= 30) {
+    direction = 'PUT';
+  }
+  
+  // Temperatura: 0-100 (mínimo 30 para considerar señal válida)
+  state.temperature = Math.min(100, Math.round(maxScore));
   state.temperatureDirection = direction;
-}
-
-function lastBBMid() {
-  return state.bbMid.length > 0 ? state.bbMid[state.bbMid.length - 1] : 0;
+  
+  // 🆕 Log detallado cada 10 cálculos (para debugging)
+  if (state.tickCount % 10 === 0) {
+    log(`🌡️ Temp: ${state.temperature}°C | ${direction || 'NEUTRAL'} | RSI: ${lastRsi.toFixed(1)} | BB pos: ${bbPosition.toFixed(2)} | Mercado: ${state.marketState}`);
+  }
 }
 
 // ==========================================
@@ -468,8 +562,13 @@ function handleDerivMessage(msg) {
         trade.closed = true;
         trade.profit = profit;
         trade.closeTime = Date.now();
+        
+        // 🆕 Registrar resultado de la señal
+        registerSignalResult(trade.direction, isWin);
+        
         log(`${isWin ? '✅' : '❌'} Trade ${isWin ? 'GANADO' : 'PERDIDO'}: $${profit.toFixed(2)}`);
         broadcastTrades();
+        broadcastSignalStats();
       }
     } else {
       const trade = state.activeTrades.find(t => t.contractId === contractId);
@@ -505,12 +604,49 @@ function handleDerivMessage(msg) {
 }
 
 // ==========================================
+// 🆕 REGISTRO DE RESULTADOS DE SEÑALES
+// ==========================================
+function registerSignalResult(direction, isWin) {
+  state.totalSignals++;
+  if (isWin) state.correctSignals++;
+  
+  state.signalHistory.unshift({
+    time: new Date().toLocaleTimeString(),
+    direction,
+    result: isWin ? 'WIN' : 'LOSS',
+    temperature: state.temperature
+  });
+  
+  if (state.signalHistory.length > 20) state.signalHistory.pop();
+  
+  const winRate = ((state.correctSignals / state.totalSignals) * 100).toFixed(1);
+  log(`📊 Señal ${direction}: ${isWin ? '✅ WIN' : '❌ LOSS'} | Win rate: ${winRate}% (${state.correctSignals}/${state.totalSignals})`);
+}
+
+function broadcastSignalStats() {
+  const winRate = state.totalSignals > 0 
+    ? ((state.correctSignals / state.totalSignals) * 100).toFixed(1) 
+    : 0;
+  
+  broadcast({
+    type: 'SIGNAL_STATS',
+    totalSignals: state.totalSignals,
+    correctSignals: state.correctSignals,
+    winRate: parseFloat(winRate),
+    history: state.signalHistory
+  });
+}
+
+// ==========================================
 // ACTUALIZAR INDICADORES
 // ==========================================
 function updateIndicators() {
   if (state.candles.length < 50) return;
   
   const closes = state.candles.map(c => c.close);
+  const highs = state.candles.map(c => c.high);
+  const lows = state.candles.map(c => c.low);
+  
   state.ema20 = TA.ema(closes, 20);
   state.ema50 = TA.ema(closes, 50);
   const bb = TA.bollinger(closes, 20, 2);
@@ -536,6 +672,15 @@ function executeTrade(direction, duration, durationUnit, stake) {
     return;
   }
   
+  // 🆕 Verificar cooldown
+  const now = Date.now();
+  const timeSinceLastSignal = now - state.lastSignalTime;
+  if (timeSinceLastSignal < state.signalCooldown) {
+    const waitSecs = Math.ceil((state.signalCooldown - timeSinceLastSignal) / 1000);
+    log(`⏳ Cooldown: espera ${waitSecs}s antes de operar`, 'warn');
+    return;
+  }
+  
   state.tradeCounter++;
   const trade = {
     id: state.tradeCounter,
@@ -552,10 +697,12 @@ function executeTrade(direction, duration, durationUnit, stake) {
     startTime: null,
     closeTime: null,
     manualClose: false,
-    error: null
+    error: null,
+    signalTemperature: state.temperature  // 🆕 Guardar temperatura al momento de operar
   };
   
   state.activeTrades.unshift(trade);
+  state.lastSignalTime = now;  // 🆕 Actualizar timestamp
   broadcastTrades();
   
   const proposal = {
@@ -569,11 +716,10 @@ function executeTrade(direction, duration, durationUnit, stake) {
     underlying_symbol: state.selectedSymbol
   };
   
-  log(`📤 ${direction} $${stake.toFixed(2)} ${duration}${durationUnit}`);
+  log(`📤 ${direction} $${stake.toFixed(2)} ${duration}${durationUnit} (Temp: ${state.temperature}°C)`);
   state.derivWs.send(JSON.stringify(proposal));
 }
 
-// ✅ MODIFICADO: Cerrar sin confirmación
 function closeTrade(contractId) {
   const trade = state.activeTrades.find(t => t.contractId === contractId);
   if (!trade) {
@@ -615,9 +761,12 @@ function broadcastChartData() {
       ema50: state.ema50,
       bbUpper: state.bbUpper,
       bbLower: state.bbLower,
+      bbMid: state.bbMid,  // 🆕 Añadir BB Mid para visualización
       lastPrice: state.lastPrice,
       temperature: state.temperature,
-      temperatureDirection: state.temperatureDirection
+      temperatureDirection: state.temperatureDirection,
+      marketState: state.marketState,  // 🆕 Estado del mercado
+      volatility: state.volatility      // 🆕 Volatilidad
     }
   });
 }
@@ -650,7 +799,13 @@ wss.on('connection', (ws) => {
     selectedSymbol: state.selectedSymbol,
     granularity: state.granularity,
     logs: state.logs,
-    trades: state.activeTrades
+    trades: state.activeTrades,
+    signalStats: {  // 🆕 Enviar estadísticas de señales
+      totalSignals: state.totalSignals,
+      correctSignals: state.correctSignals,
+      winRate: state.totalSignals > 0 ? ((state.correctSignals / state.totalSignals) * 100).toFixed(1) : 0,
+      history: state.signalHistory
+    }
   }));
   
   ws.on('message', async (msg) => {
@@ -668,6 +823,9 @@ wss.on('connection', (ws) => {
       }
       else if (data.type === 'SET_SYMBOL') {
         state.selectedSymbol = data.symbol;
+        state.signalHistory = [];  // 🆕 Resetear historial al cambiar símbolo
+        state.totalSignals = 0;
+        state.correctSignals = 0;
         log(`📊 Símbolo: ${data.symbol}`);
         if (state.isConnected) subscribeToCandles();
         broadcast({ type: 'SYMBOL_CHANGED', symbol: data.symbol });
@@ -684,6 +842,13 @@ wss.on('connection', (ws) => {
       else if (data.type === 'CLOSE_TRADE') {
         closeTrade(data.contractId);
       }
+      else if (data.type === 'RESET_SIGNALS') {  // 🆕 Resetear estadísticas
+        state.signalHistory = [];
+        state.totalSignals = 0;
+        state.correctSignals = 0;
+        log('🔄 Estadísticas de señales reseteadas');
+        broadcastSignalStats();
+      }
       else if (data.type === 'PING') {
         ws.send(JSON.stringify({ type: 'PONG' }));
       }
@@ -699,7 +864,7 @@ wss.on('connection', (ws) => {
 
 server.listen(PORT, () => {
   console.log(`\n╔══════════════════════════════════════════╗`);
-  console.log(`║  🚀 Deriv Trader Pro iniciado            ║`);
+  console.log(`║  🚀 Deriv Trader Pro - Reversión Media   ║`);
   console.log(`║  🌐 Puerto: ${PORT}                          ║`);
   console.log(`╚══════════════════════════════════════════╝\n`);
   loadAccounts();
@@ -714,7 +879,7 @@ function getHTML() {
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
-  <title>Deriv Trader Pro</title>
+  <title>Deriv Trader Pro - Reversión a la Media</title>
   <script src="https://cdn.jsdelivr.net/npm/chart.js"><\/script>
   <style>
     * { box-sizing: border-box; margin: 0; padding: 0; font-family: 'Segoe UI', sans-serif; }
@@ -733,6 +898,7 @@ function getHTML() {
     .btn-call { background: #2ea043; color: white; font-size: 16px; padding: 15px; }
     .btn-put { background: #da3633; color: white; font-size: 16px; padding: 15px; }
     .btn-close { background: #d29922; color: white; font-size: 10px; padding: 4px 8px; width: auto; }
+    .btn-secondary { background: #30363d; color: white; border-color: #30363d; }
     .status-indicator { text-align: center; padding: 10px; border-radius: 6px; font-weight: bold; margin-bottom: 10px; }
     .status-connected { background: rgba(46, 160, 67, 0.2); color: #2ea043; border: 1px solid #2ea043; }
     .status-disconnected { background: rgba(218, 54, 51, 0.2); color: #da3633; border: 1px solid #da3633; }
@@ -749,7 +915,7 @@ function getHTML() {
     .trade-active { background: rgba(210, 153, 34, 0.1); border-left: 3px solid #d29922; }
     .trade-win { background: rgba(46, 160, 67, 0.1); border-left: 3px solid #2ea043; }
     .trade-loss { background: rgba(218, 54, 51, 0.1); border-left: 3px solid #da3633; opacity: 0.7; }
-    .log-container { height: 250px; overflow-y: auto; background: #010409; padding: 10px; border-radius: 4px; font-family: monospace; font-size: 11px; }
+    .log-container { height: 200px; overflow-y: auto; background: #010409; padding: 10px; border-radius: 4px; font-family: monospace; font-size: 11px; }
     .log-entry { margin-bottom: 2px; padding-left: 5px; border-left: 2px solid #30363d; }
     .log-info { border-color: #58a6ff; color: #58a6ff; }
     .log-success { border-color: #2ea043; color: #2ea043; }
@@ -759,6 +925,20 @@ function getHTML() {
     .duration-selector { display: grid; grid-template-columns: repeat(4, 1fr); gap: 5px; margin-bottom: 10px; }
     .duration-btn { padding: 8px; font-size: 11px; background: #0d1117; border: 1px solid #30363d; }
     .duration-btn.active { background: #58a6ff; border-color: #58a6ff; color: white; }
+    .signal-stats { background: #0d1117; padding: 10px; border-radius: 6px; margin-bottom: 10px; }
+    .signal-stats-row { display: flex; justify-content: space-between; padding: 4px 0; font-size: 12px; border-bottom: 1px solid #30363d; }
+    .signal-stats-row:last-child { border-bottom: none; }
+    .win-rate-high { color: #2ea043; font-weight: bold; }
+    .win-rate-low { color: #da3633; font-weight: bold; }
+    .signal-history { max-height: 150px; overflow-y: auto; font-size: 10px; }
+    .signal-history-item { padding: 3px; border-bottom: 1px solid #30363d; display: flex; justify-content: space-between; }
+    .market-state { text-align: center; padding: 8px; border-radius: 4px; font-size: 12px; font-weight: bold; margin-bottom: 10px; }
+    .state-trending-up { background: rgba(46, 160, 67, 0.2); color: #2ea043; }
+    .state-trending-down { background: rgba(218, 54, 51, 0.2); color: #da3633; }
+    .state-ranging { background: rgba(88, 166, 255, 0.2); color: #58a6ff; }
+    .state-volatile { background: rgba(210, 153, 34, 0.2); color: #d29922; }
+    .cooldown-indicator { text-align: center; padding: 6px; border-radius: 4px; font-size: 11px; margin-bottom: 10px; display: none; }
+    .cooldown-active { background: rgba(210, 153, 34, 0.2); color: #d29922; display: block; }
   </style>
 </head>
 <body>
@@ -799,11 +979,24 @@ function getHTML() {
       <div>
         <div class="card">
           <h3>📈 Gráfico - <span id="chartTitle">R_75 (60s)</span></h3>
+          
+          <!-- 🆕 Estado del mercado -->
+          <div id="marketState" class="market-state state-ranging">Mercado: Neutral</div>
+          
           <div class="temperature-gauge">
-            <div style="font-size: 11px; color: #8b949e;">TEMPERATURA DEL MERCADO</div>
+            <div style="font-size: 11px; color: #8b949e;">🎯 SEÑAL DE REVERSIÓN</div>
             <div class="temperature-value temperature-low" id="temperatureValue">0°C</div>
             <div style="font-size: 12px; color: #8b949e;" id="temperatureDirection">Esperando...</div>
+            <div style="font-size: 10px; color: #8b949e; margin-top: 5px;">
+              Estrategia: Reversión a la Media
+            </div>
           </div>
+          
+          <!-- 🆕 Cooldown indicator -->
+          <div id="cooldownIndicator" class="cooldown-indicator">
+            ⏳ Cooldown: <span id="cooldownTime">0</span>s
+          </div>
+          
           <div class="chart-container">
             <canvas id="mainChart"></canvas>
           </div>
@@ -832,6 +1025,31 @@ function getHTML() {
       </div>
       
       <div>
+        <!-- 🆕 Panel de estadísticas de señales -->
+        <div class="card">
+          <h3>📊 Efectividad de Señales</h3>
+          <div class="signal-stats">
+            <div class="signal-stats-row">
+              <span>Total señales:</span>
+              <span id="totalSignals">0</span>
+            </div>
+            <div class="signal-stats-row">
+              <span>Aciertos:</span>
+              <span id="correctSignals">0</span>
+            </div>
+            <div class="signal-stats-row">
+              <span>Win Rate:</span>
+              <span id="winRate">0%</span>
+            </div>
+          </div>
+          <button class="btn-secondary" onclick="resetSignals()" style="font-size: 11px;">🔄 Resetear estadísticas</button>
+          
+          <h3 style="margin-top: 15px;">📝 Historial</h3>
+          <div class="signal-history" id="signalHistory">
+            <div style="text-align: center; color: #8b949e; padding: 10px;">Sin datos</div>
+          </div>
+        </div>
+        
         <div class="card">
           <h3>📋 Operaciones (<span id="activeCount">0</span> activas)</h3>
           <div class="trades-list" id="tradesList">
@@ -854,6 +1072,8 @@ function getHTML() {
     let selectedDurationUnit = 's';
     let currentGranularity = 60;
     let currentSymbol = 'R_75';
+    let lastSignalTime = 0;
+    const SIGNAL_COOLDOWN = 30000; // 30 segundos
     
     ws.onopen = () => addLog('✅ Conectado al servidor', 'success');
     ws.onmessage = (e) => {
@@ -888,6 +1108,7 @@ function getHTML() {
           updateGranularityButtons(data.granularity);
           updateChartTitle();
         }
+        if (data.signalStats) updateSignalStats(data.signalStats);
       }
       else if (data.type === 'ACCOUNTS_LOADED') {
         populateAccounts(data.accounts);
@@ -909,9 +1130,13 @@ function getHTML() {
       else if (data.type === 'CHART_UPDATE') {
         updateChart(data.data);
         updateTemperature(data.data.temperature, data.data.temperatureDirection);
+        updateMarketState(data.data.marketState);
       }
       else if (data.type === 'TRADES_UPDATE') {
         updateTrades(data.trades);
+      }
+      else if (data.type === 'SIGNAL_STATS') {
+        updateSignalStats(data);
       }
       else if (data.type === 'SYMBOL_CHANGED') {
         currentSymbol = data.symbol;
@@ -962,6 +1187,20 @@ function getHTML() {
       document.getElementById('balanceValue').textContent = '$' + balance.toFixed(2);
     }
     
+    // 🆕 Actualizar estado del mercado
+    function updateMarketState(marketState) {
+      const el = document.getElementById('marketState');
+      const states = {
+        'trending_up': { text: '📈 Tendencia Alcista', class: 'state-trending-up' },
+        'trending_down': { text: '📉 Tendencia Bajista', class: 'state-trending-down' },
+        'ranging': { text: '➡️ Mercado Lateral', class: 'state-ranging' },
+        'volatile': { text: '⚡ Alta Volatilidad', class: 'state-volatile' }
+      };
+      const stateInfo = states[marketState] || states['ranging'];
+      el.textContent = stateInfo.text;
+      el.className = 'market-state ' + stateInfo.class;
+    }
+    
     function updateTemperature(temp, direction) {
       const el = document.getElementById('temperatureValue');
       const dirEl = document.getElementById('temperatureDirection');
@@ -973,10 +1212,12 @@ function getHTML() {
       else el.classList.add('temperature-low');
       
       if (direction) {
-        dirEl.textContent = (direction === 'CALL' ? '▲' : '▼') + ' ' + direction + ' recomendado';
+        const icon = direction === 'CALL' ? '▲' : '▼';
+        const meaning = direction === 'CALL' ? 'Reversión al alza' : 'Reversión a la baja';
+        dirEl.innerHTML = icon + ' ' + direction + ' - ' + meaning;
         dirEl.style.color = direction === 'CALL' ? '#2ea043' : '#da3633';
       } else {
-        dirEl.textContent = 'Mercado lateral';
+        dirEl.textContent = 'Sin señal clara';
         dirEl.style.color = '#8b949e';
       }
     }
@@ -993,7 +1234,8 @@ function getHTML() {
               { label: 'EMA 20', data: data.ema20, borderColor: '#d29922', borderWidth: 1.5, fill: false, tension: 0.1, pointRadius: 0 },
               { label: 'EMA 50', data: data.ema50, borderColor: '#a371f7', borderWidth: 1.5, fill: false, tension: 0.1, pointRadius: 0 },
               { label: 'BB Sup', data: data.bbUpper, borderColor: '#da3633', borderWidth: 1, borderDash: [5, 5], fill: false, pointRadius: 0 },
-              { label: 'BB Inf', data: data.bbLower, borderColor: '#da3633', borderWidth: 1, borderDash: [5, 5], fill: false, pointRadius: 0 }
+              { label: 'BB Inf', data: data.bbLower, borderColor: '#da3633', borderWidth: 1, borderDash: [5, 5], fill: false, pointRadius: 0 },
+              { label: 'BB Media', data: data.bbMid || [], borderColor: '#8b949e', borderWidth: 1, borderDash: [2, 2], fill: false, pointRadius: 0 }
             ]
           },
           options: {
@@ -1014,6 +1256,7 @@ function getHTML() {
         chart.data.datasets[2].data = data.ema50;
         chart.data.datasets[3].data = data.bbUpper;
         chart.data.datasets[4].data = data.bbLower;
+        if (data.bbMid) chart.data.datasets[5].data = data.bbMid;
         chart.update();
       }
     }
@@ -1039,10 +1282,35 @@ function getHTML() {
         const status = t.closed ? (t.profit >= 0 ? '✅' : '❌') : (t.pending ? '⏳' : '🟢');
         const profit = t.closed ? '$' + t.profit.toFixed(2) : (t.currentProfit !== undefined ? '$' + t.currentProfit.toFixed(2) : '...');
         const closeBtn = t.closed || t.pending ? '' : '<button class="btn-close" onclick="closeTrade(\\'' + t.contractId + '\\')">Cerrar</button>';
+        const tempInfo = t.signalTemperature ? ' (Temp: ' + t.signalTemperature + '°C)' : '';
         
-        item.innerHTML = '<div><b>' + t.direction + '</b> $' + t.stake + ' ' + t.duration + t.durationUnit + '<br><span style="font-size: 10px; color: #8b949e;">' + status + ' ' + profit + '</span></div><div>' + closeBtn + '</div>';
+        item.innerHTML = '<div><b>' + t.direction + '</b> $' + t.stake + ' ' + t.duration + t.durationUnit + tempInfo + '<br><span style="font-size: 10px; color: #8b949e;">' + status + ' ' + profit + '</span></div><div>' + closeBtn + '</div>';
         list.appendChild(item);
       });
+    }
+    
+    // 🆕 Actualizar estadísticas de señales
+    function updateSignalStats(stats) {
+      document.getElementById('totalSignals').textContent = stats.totalSignals || 0;
+      document.getElementById('correctSignals').textContent = stats.correctSignals || 0;
+      
+      const winRateEl = document.getElementById('winRate');
+      const winRate = parseFloat(stats.winRate || 0);
+      winRateEl.textContent = winRate.toFixed(1) + '%';
+      winRateEl.className = winRate >= 50 ? 'win-rate-high' : 'win-rate-low';
+      
+      const historyEl = document.getElementById('signalHistory');
+      if (stats.history && stats.history.length > 0) {
+        historyEl.innerHTML = stats.history.map(h => 
+          '<div class="signal-history-item">' +
+            '<span>' + h.time + ' ' + h.direction + '</span>' +
+            '<span style="color: ' + (h.result === 'WIN' ? '#2ea043' : '#da3633') + '">' + 
+            (h.result === 'WIN' ? '✅' : '❌') + ' ' + h.temperature + '°C</span>' +
+          '</div>'
+        ).join('');
+      } else {
+        historyEl.innerHTML = '<div style="text-align: center; color: #8b949e; padding: 10px;">Sin datos</div>';
+      }
     }
     
     function addLog(msg, type = 'info', send = true) {
@@ -1078,11 +1346,13 @@ function getHTML() {
     function updateGranularityButtons(gran) {
       document.querySelectorAll('#granularitySelector .duration-btn').forEach(btn => {
         btn.classList.remove('active');
-        const btnGran = btn.onclick.toString().match(/setGranularity\\((\\d+)/);
-        if (btnGran && parseInt(btnGran[1]) === gran) {
-          btn.classList.add('active');
-        }
       });
+      // Re-activar el botón correspondiente
+      const buttons = document.querySelectorAll('#granularitySelector .duration-btn');
+      const granMap = { 0: 0, 15: 1, 30: 2, 60: 3 };
+      if (granMap[gran] !== undefined && buttons[granMap[gran]]) {
+        buttons[granMap[gran]].classList.add('active');
+      }
     }
     
     function updateChartTitle() {
@@ -1099,14 +1369,48 @@ function getHTML() {
     
     function trade(direction) {
       const stake = parseFloat(document.getElementById('stakeInput').value);
+      
+      // 🆕 Verificar cooldown en el cliente también
+      const now = Date.now();
+      const timeSinceLast = now - lastSignalTime;
+      if (timeSinceLast < SIGNAL_COOLDOWN) {
+        const waitSecs = Math.ceil((SIGNAL_COOLDOWN - timeSinceLast) / 1000);
+        addLog('⏳ Espera ' + waitSecs + 's antes de operar', 'warn');
+        return;
+      }
+      
       ws.send(JSON.stringify({ type: 'TRADE', direction, duration: selectedDuration, durationUnit: selectedDurationUnit, stake }));
+      lastSignalTime = now;
     }
     
-    // ✅ MODIFICADO: Cerrar sin confirmación
     function closeTrade(contractId) {
       addLog('🔒 Cerrando operación: ' + contractId, 'warn');
       ws.send(JSON.stringify({ type: 'CLOSE_TRADE', contractId }));
     }
+    
+    // 🆕 Resetear estadísticas
+    function resetSignals() {
+      if (confirm('¿Resetear estadísticas de señales?')) {
+        ws.send(JSON.stringify({ type: 'RESET_SIGNALS' }));
+        addLog('🔄 Estadísticas reseteadas', 'info');
+      }
+    }
+    
+    // 🆕 Actualizar cooldown visual
+    setInterval(() => {
+      const now = Date.now();
+      const timeSinceLast = now - lastSignalTime;
+      const cooldownEl = document.getElementById('cooldownIndicator');
+      const cooldownTimeEl = document.getElementById('cooldownTime');
+      
+      if (timeSinceLast < SIGNAL_COOLDOWN) {
+        const remaining = Math.ceil((SIGNAL_COOLDOWN - timeSinceLast) / 1000);
+        cooldownTimeEl.textContent = remaining;
+        cooldownEl.classList.add('cooldown-active');
+      } else {
+        cooldownEl.classList.remove('cooldown-active');
+      }
+    }, 1000);
     
     setInterval(() => {
       if (ws.readyState === WebSocket.OPEN) ws.send(JSON.stringify({ type: 'PING' }));
