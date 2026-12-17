@@ -19,7 +19,11 @@ const state = {
   derivWs: null,
   balance: null,
   isConnected: false,
+  isConnecting: false, // 🆕 Evita reconexiones duplicadas
   reconnectAttempts: 0,
+  maxReconnectAttempts: 5,
+  reconnectTimeout: null, // 🆕 Para cancelar reconexiones pendientes
+  heartbeatInterval: null, // 🆕 Para limpiar el heartbeat al desconectar
   logs: [],
   
   // Trading
@@ -38,14 +42,14 @@ const state = {
   bbMid: [],
   rsi: [],
   
-  // 🆕 NUEVA LÓGICA: Temperatura basada en reversión a la media
+  // Temperatura
   temperature: 0,
   temperatureDirection: null,
-  lastSignalTime: 0,      // Timestamp de última señal
-  signalCooldown: 30000,   // 30 segundos entre operaciones
+  lastSignalTime: 0,
+  signalCooldown: 30000,
   
-  // 🆕 Historial de señales (para verificar si funciona)
-  signalHistory: [],       // Últimas 20 señales con resultado
+  // Historial
+  signalHistory: [],
   totalSignals: 0,
   correctSignals: 0,
   
@@ -53,14 +57,11 @@ const state = {
   activeTrades: [],
   tradeCounter: 0,
   
-  // 🆕 Estado del mercado
-  marketState: 'neutral',  // 'trending_up', 'trending_down', 'ranging', 'volatile'
+  // Estado del mercado
+  marketState: 'neutral',
   volatility: 0
 };
 
-// ==========================================
-// SÍMBOLOS DISPONIBLES
-// ==========================================
 const AVAILABLE_SYMBOLS = [
   { value: 'R_10', label: 'Volatility 10 Index', group: 'Volatility' },
   { value: 'R_25', label: 'Volatility 25 Index', group: 'Volatility' },
@@ -107,7 +108,6 @@ const TA = {
     }
     return emaArray;
   },
-  
   rsi: (data, period = 14) => {
     if (data.length < period + 1) return [];
     let gains = 0, losses = 0;
@@ -126,7 +126,6 @@ const TA = {
     }
     return rsiArray;
   },
-  
   bollinger: (data, period = 20, mult = 2) => {
     if (data.length < period) return { upper: [], lower: [], mid: [] };
     const upper = [], lower = [], mid = [];
@@ -141,8 +140,6 @@ const TA = {
     }
     return { upper, lower, mid };
   },
-  
-  // 🆕 ATR para medir volatilidad
   atr: (highs, lows, closes, period = 14) => {
     if (closes.length < period + 1) return [];
     let tr = [highs[0] - lows[0]];
@@ -153,7 +150,6 @@ const TA = {
         Math.abs(lows[i] - closes[i - 1])
       ));
     }
-    // EMA del TR
     const k = 2 / (period + 1);
     let atrArray = [tr[0]];
     for (let i = 1; i < tr.length; i++) {
@@ -164,7 +160,7 @@ const TA = {
 };
 
 // ==========================================
-// 🆕 NUEVA LÓGICA: REVERSIÓN A LA MEDIA
+// LÓGICA DE REVERSIÓN A LA MEDIA
 // ==========================================
 function calculateTemperature() {
   if (state.candles.length < 50) {
@@ -185,13 +181,11 @@ function calculateTemperature() {
   const lastBBLower = state.bbLower[state.bbLower.length - 1];
   const mid = state.bbMid.length > 0 ? state.bbMid[state.bbMid.length - 1] : lastClose;
   
-  // 🆕 Calcular volatilidad (ATR)
   const atrValues = TA.atr(highs, lows, closes, 14);
   const lastATR = atrValues[atrValues.length - 1] || 0;
   state.volatility = lastATR;
-  const volatilityRatio = lastATR / lastClose; // % de volatilidad
+  const volatilityRatio = lastATR / lastClose;
   
-  // 🆕 Determinar estado del mercado
   const emaSpread = Math.abs(lastEma20 - lastEma50) / lastClose;
   if (emaSpread > 0.002) {
     state.marketState = lastEma20 > lastEma50 ? 'trending_up' : 'trending_down';
@@ -201,69 +195,37 @@ function calculateTemperature() {
     state.marketState = 'ranging';
   }
   
-  // ==========================================
-  // 🆕 LÓGICA DE REVERSIÓN A LA MEDIA
-  // ==========================================
-  // En mercados pseudoaleatorios, funciona mejor apostar CONTRA los extremos
+  let callScore = 0;
+  let putScore = 0;
   
-  let callScore = 0;  // Puntos a favor de CALL (reversión desde mínimos)
-  let putScore = 0;   // Puntos a favor de PUT (reversión desde máximos)
-  
-  // Señal 1: Posición respecto a Bandas de Bollinger (peso: 40%)
   const bbPosition = (lastClose - lastBBLower) / (lastBBUpper - lastBBLower);
-  // bbPosition: 0 = en banda inferior, 0.5 = en media, 1 = en banda superior
   
-  if (bbPosition < 0.1) {
-    // Precio muy cerca de banda inferior → CALL (reversión al alza)
-    callScore += 40;
-  } else if (bbPosition > 0.9) {
-    // Precio muy cerca de banda superior → PUT (reversión a la baja)
-    putScore += 40;
-  } else if (bbPosition < 0.3) {
-    callScore += 20;
-  } else if (bbPosition > 0.7) {
-    putScore += 20;
-  }
+  if (bbPosition < 0.1) callScore += 40;
+  else if (bbPosition > 0.9) putScore += 40;
+  else if (bbPosition < 0.3) callScore += 20;
+  else if (bbPosition > 0.7) putScore += 20;
   
-  // Señal 2: RSI en extremos (peso: 35%)
-  if (lastRsi < 25) {
-    // RSI muy bajo → agotamiento bajista → CALL
-    callScore += 35;
-  } else if (lastRsi > 75) {
-    // RSI muy alto → agotamiento alcista → PUT
-    putScore += 35;
-  } else if (lastRsi < 35) {
-    callScore += 15;
-  } else if (lastRsi > 65) {
-    putScore += 15;
-  }
+  if (lastRsi < 25) callScore += 35;
+  else if (lastRsi > 75) putScore += 35;
+  else if (lastRsi < 35) callScore += 15;
+  else if (lastRsi > 65) putScore += 15;
   
-  // Señal 3: Distancia a la media (peso: 25%)
   const distanceFromMid = (lastClose - mid) / mid;
-  if (distanceFromMid < -0.003) {
-    // Precio muy por debajo de la media → CALL
-    callScore += 25;
-  } else if (distanceFromMid > 0.003) {
-    // Precio muy por encima de la media → PUT
-    putScore += 25;
-  }
+  if (distanceFromMid < -0.003) callScore += 25;
+  else if (distanceFromMid > 0.003) putScore += 25;
   
-  // 🆕 Penalización si el mercado está en tendencia fuerte
-  // (la reversión funciona mal en tendencias fuertes)
   if (state.marketState === 'trending_up' && putScore > callScore) {
-    putScore *= 0.5; // Reducir confianza en PUT durante tendencia alcista
+    putScore *= 0.5;
   }
   if (state.marketState === 'trending_down' && callScore > putScore) {
-    callScore *= 0.5; // Reducir confianza en CALL durante tendencia bajista
+    callScore *= 0.5;
   }
   
-  // 🆕 Penalización si hay alta volatilidad
   if (volatilityRatio > 0.008) {
     callScore *= 0.7;
     putScore *= 0.7;
   }
   
-  // Determinar dirección y temperatura
   let direction = null;
   let maxScore = Math.max(callScore, putScore);
   
@@ -273,11 +235,9 @@ function calculateTemperature() {
     direction = 'PUT';
   }
   
-  // Temperatura: 0-100 (mínimo 30 para considerar señal válida)
   state.temperature = Math.min(100, Math.round(maxScore));
   state.temperatureDirection = direction;
   
-  // 🆕 Log detallado cada 10 cálculos (para debugging)
   if (state.tickCount % 10 === 0) {
     log(`🌡️ Temp: ${state.temperature}°C | ${direction || 'NEUTRAL'} | RSI: ${lastRsi.toFixed(1)} | BB pos: ${bbPosition.toFixed(2)} | Mercado: ${state.marketState}`);
   }
@@ -335,30 +295,86 @@ async function getPrivateUrl(accountId) {
 }
 
 // ==========================================
-// CONEXIÓN A DERIV
+// 🆕 CONEXIÓN A DERIV MEJORADA
 // ==========================================
 async function connectToDeriv(accountId) {
+  // 🆕 Evitar reconexiones duplicadas
+  if (state.isConnecting) {
+    log('⚠️ Ya hay una conexión en proceso, esperando...', 'warn');
+    return;
+  }
+  
+  // 🆕 Cancelar cualquier reconexión pendiente
+  if (state.reconnectTimeout) {
+    clearTimeout(state.reconnectTimeout);
+    state.reconnectTimeout = null;
+  }
+  
+  // 🆕 Limpiar heartbeat anterior
+  if (state.heartbeatInterval) {
+    clearInterval(state.heartbeatInterval);
+    state.heartbeatInterval = null;
+  }
+  
+  // Cerrar conexión anterior si existe
   if (state.derivWs) {
-    if (state.derivWs.readyState === WebSocket.OPEN) state.derivWs.close();
+    try {
+      state.derivWs.removeAllListeners();
+      if (state.derivWs.readyState === WebSocket.OPEN || 
+          state.derivWs.readyState === WebSocket.CONNECTING) {
+        state.derivWs.close(1000, 'Reconexión manual');
+      }
+    } catch (e) {}
     state.derivWs = null;
   }
   
   state.selectedAccountId = accountId;
   state.isConnected = false;
   state.balance = null;
+  state.isConnecting = true;
   
-  log(`🎯 Conectando a: ${accountId}`);
+  log(`🎯 Conectando a: ${accountId} (intento ${state.reconnectAttempts + 1}/${state.maxReconnectAttempts})`);
   
   try {
     const privateUrl = await getPrivateUrl(accountId);
-    state.derivWs = new WebSocket(privateUrl, { headers: { 'Deriv-App-ID': DERIV_APP_ID } });
+    if (!privateUrl) {
+      throw new Error('URL privada no disponible - token OTP puede haber expirado');
+    }
+    
+    state.derivWs = new WebSocket(privateUrl, { 
+      headers: { 'Deriv-App-ID': DERIV_APP_ID },
+      // 🆕 Opciones de WebSocket para mayor estabilidad
+      handshakeTimeout: 10000,
+      perMessageDeflate: false
+    });
+    
+    let connectionEstablished = false;
+    const connectionTimeout = setTimeout(() => {
+      if (!connectionEstablished) {
+        log('⏱️ Timeout de conexión (10s)', 'error');
+        state.isConnecting = false;
+        handleConnectionFailure('Timeout de conexión');
+      }
+    }, 10000);
     
     state.derivWs.on('open', () => {
-      log(`🟢 Conectado a Deriv (${accountId})`);
+      clearTimeout(connectionTimeout);
+      connectionEstablished = true;
+      state.isConnecting = false;
       state.isConnected = true;
       state.reconnectAttempts = 0;
+      
+      log(`🟢 Conectado a Deriv (${accountId})`);
+      
+      // 🆕 Iniciar heartbeat CADA 15 SEGUNDOS (crítico)
+      startHeartbeat();
+      
+      // Suscribirse al balance
       state.derivWs.send(JSON.stringify({ balance: 1, subscribe: 1 }));
+      
+      // Suscribirse a velas/ticks
       subscribeToCandles();
+      
       broadcast({ type: 'CONNECTED', accountId });
     });
     
@@ -371,38 +387,117 @@ async function connectToDeriv(accountId) {
       }
     });
     
-    state.derivWs.on('close', () => {
-      log(`🔴 Desconectado`, 'warn');
+    state.derivWs.on('close', (event) => {
+      clearTimeout(connectionTimeout);
+      state.isConnecting = false;
       state.isConnected = false;
+      
+      // 🆕 Limpiar heartbeat
+      stopHeartbeat();
+      
+      const code = event?.code || 'desconocido';
+      const reason = event?.reason || 'sin razón';
+      log(`🔴 Deriv cerrado (código: ${code}, razón: ${reason})`, 'warn');
       broadcast({ type: 'DISCONNECTED' });
       
-      if (state.reconnectAttempts < 5 && state.selectedAccountId) {
-        state.reconnectAttempts++;
-        log(`🔄 Reconectando... (${state.reconnectAttempts}/5)`);
-        setTimeout(() => connectToDeriv(state.selectedAccountId), 3000);
+      // 🆕 Solo reconectar si fue una desconexión "normal"
+      // Códigos 1000-1001 = cierre normal, no reconectar
+      // Códigos 1006 = error de red, SÍ reconectar
+      if (code === 1000 || code === 1001) {
+        log('ℹ️ Cierre normal, no se reconectará automáticamente', 'info');
+        return;
       }
+      
+      scheduleReconnect(accountId);
     });
     
     state.derivWs.on('error', (err) => {
-      log(`❌ Error: ${err.message}`, 'error');
+      clearTimeout(connectionTimeout);
+      state.isConnecting = false;
+      log(`❌ Error WebSocket: ${err.message}`, 'error');
+      handleConnectionFailure(err.message);
     });
+    
   } catch (error) {
-    log(`❌ Error: ${error.message}`, 'error');
+    state.isConnecting = false;
+    log(`❌ Error conectando: ${error.message}`, 'error');
+    handleConnectionFailure(error.message);
+  }
+}
+
+// 🆕 Función para manejar fallos de conexión
+function handleConnectionFailure(reason) {
+  if (state.selectedAccountId) {
+    scheduleReconnect(state.selectedAccountId);
+  }
+}
+
+// 🆕 Programar reconexión con backoff exponencial
+function scheduleReconnect(accountId) {
+  if (state.reconnectAttempts >= state.maxReconnectAttempts) {
+    log(`❌ Máximo de reconexiones alcanzado (${state.maxReconnectAttempts}). Deteniendo.`, 'error');
+    state.isConnecting = false;
+    return;
+  }
+  
+  // 🆕 Backoff exponencial: 3s, 6s, 12s, 24s, 48s
+  const delay = Math.min(3000 * Math.pow(2, state.reconnectAttempts), 30000);
+  state.reconnectAttempts++;
+  
+  log(`🔄 Reconectando en ${delay/1000}s... (intento ${state.reconnectAttempts}/${state.maxReconnectAttempts})`, 'warn');
+  
+  state.reconnectTimeout = setTimeout(() => {
+    connectToDeriv(accountId);
+  }, delay);
+}
+
+// 🆕 Iniciar heartbeat (CRÍTICO para mantener conexión)
+function startHeartbeat() {
+  stopHeartbeat();
+  state.heartbeatInterval = setInterval(() => {
+    if (state.derivWs && state.derivWs.readyState === WebSocket.OPEN) {
+      state.derivWs.send(JSON.stringify({ ping: 1 }));
+    }
+  }, 15000); // Cada 15 segundos
+  log('💓 Heartbeat iniciado (cada 15s)', 'info');
+}
+
+// 🆕 Detener heartbeat
+function stopHeartbeat() {
+  if (state.heartbeatInterval) {
+    clearInterval(state.heartbeatInterval);
+    state.heartbeatInterval = null;
   }
 }
 
 function disconnectFromDeriv() {
+  // 🆕 Cancelar reconexiones pendientes
+  if (state.reconnectTimeout) {
+    clearTimeout(state.reconnectTimeout);
+    state.reconnectTimeout = null;
+  }
+  
+  stopHeartbeat();
+  
   if (state.derivWs) {
-    state.derivWs.close();
+    try {
+      state.derivWs.removeAllListeners();
+      if (state.derivWs.readyState === WebSocket.OPEN || 
+          state.derivWs.readyState === WebSocket.CONNECTING) {
+        state.derivWs.close(1000, 'Desconexión manual');
+      }
+    } catch (e) {}
     state.derivWs = null;
   }
+  
   state.isConnected = false;
+  state.isConnecting = false;
   state.selectedAccountId = null;
   state.balance = null;
   state.reconnectAttempts = 0;
   state.candles = [];
   state.subscriptionId = null;
-  log('🔌 Desconectado');
+  log('🔌 Desconectado manualmente');
   broadcast({ type: 'DISCONNECTED' });
 }
 
@@ -410,10 +505,15 @@ function disconnectFromDeriv() {
 // SUSCRIPCIÓN A VELAS/TICKS
 // ==========================================
 function subscribeToCandles() {
-  if (!state.derivWs || state.derivWs.readyState !== WebSocket.OPEN) return;
+  if (!state.derivWs || state.derivWs.readyState !== WebSocket.OPEN) {
+    log('⚠️ No se puede suscribir: WebSocket no está abierto', 'warn');
+    return;
+  }
   
   if (state.subscriptionId) {
-    state.derivWs.send(JSON.stringify({ forget: state.subscriptionId }));
+    try {
+      state.derivWs.send(JSON.stringify({ forget: state.subscriptionId }));
+    } catch (e) {}
     state.subscriptionId = null;
   }
   
@@ -562,10 +662,7 @@ function handleDerivMessage(msg) {
         trade.closed = true;
         trade.profit = profit;
         trade.closeTime = Date.now();
-        
-        // 🆕 Registrar resultado de la señal
         registerSignalResult(trade.direction, isWin);
-        
         log(`${isWin ? '✅' : '❌'} Trade ${isWin ? 'GANADO' : 'PERDIDO'}: $${profit.toFixed(2)}`);
         broadcastTrades();
         broadcastSignalStats();
@@ -598,14 +695,14 @@ function handleDerivMessage(msg) {
     }
   }
   
+  // 🆕 Responder al ping de Deriv con pong
   if (msg.ping !== undefined) {
-    state.derivWs.send(JSON.stringify({ pong: 1 }));
+    if (state.derivWs && state.derivWs.readyState === WebSocket.OPEN) {
+      state.derivWs.send(JSON.stringify({ pong: 1 }));
+    }
   }
 }
 
-// ==========================================
-// 🆕 REGISTRO DE RESULTADOS DE SEÑALES
-// ==========================================
 function registerSignalResult(direction, isWin) {
   state.totalSignals++;
   if (isWin) state.correctSignals++;
@@ -637,9 +734,6 @@ function broadcastSignalStats() {
   });
 }
 
-// ==========================================
-// ACTUALIZAR INDICADORES
-// ==========================================
 function updateIndicators() {
   if (state.candles.length < 50) return;
   
@@ -658,9 +752,6 @@ function updateIndicators() {
   calculateTemperature();
 }
 
-// ==========================================
-// TRADING
-// ==========================================
 function executeTrade(direction, duration, durationUnit, stake) {
   if (!state.isConnected) {
     log('❌ No hay conexión', 'error');
@@ -672,7 +763,6 @@ function executeTrade(direction, duration, durationUnit, stake) {
     return;
   }
   
-  // 🆕 Verificar cooldown
   const now = Date.now();
   const timeSinceLastSignal = now - state.lastSignalTime;
   if (timeSinceLastSignal < state.signalCooldown) {
@@ -698,11 +788,11 @@ function executeTrade(direction, duration, durationUnit, stake) {
     closeTime: null,
     manualClose: false,
     error: null,
-    signalTemperature: state.temperature  // 🆕 Guardar temperatura al momento de operar
+    signalTemperature: state.temperature
   };
   
   state.activeTrades.unshift(trade);
-  state.lastSignalTime = now;  // 🆕 Actualizar timestamp
+  state.lastSignalTime = now;
   broadcastTrades();
   
   const proposal = {
@@ -761,12 +851,12 @@ function broadcastChartData() {
       ema50: state.ema50,
       bbUpper: state.bbUpper,
       bbLower: state.bbLower,
-      bbMid: state.bbMid,  // 🆕 Añadir BB Mid para visualización
+      bbMid: state.bbMid,
       lastPrice: state.lastPrice,
       temperature: state.temperature,
       temperatureDirection: state.temperatureDirection,
-      marketState: state.marketState,  // 🆕 Estado del mercado
-      volatility: state.volatility      // 🆕 Volatilidad
+      marketState: state.marketState,
+      volatility: state.volatility
     }
   });
 }
@@ -800,7 +890,7 @@ wss.on('connection', (ws) => {
     granularity: state.granularity,
     logs: state.logs,
     trades: state.activeTrades,
-    signalStats: {  // 🆕 Enviar estadísticas de señales
+    signalStats: {
       totalSignals: state.totalSignals,
       correctSignals: state.correctSignals,
       winRate: state.totalSignals > 0 ? ((state.correctSignals / state.totalSignals) * 100).toFixed(1) : 0,
@@ -816,6 +906,12 @@ wss.on('connection', (ws) => {
         await loadAccounts();
       }
       else if (data.type === 'CONNECT') {
+        // 🆕 Cancelar reconexiones automáticas antes de conectar manualmente
+        if (state.reconnectTimeout) {
+          clearTimeout(state.reconnectTimeout);
+          state.reconnectTimeout = null;
+        }
+        state.reconnectAttempts = 0;
         await connectToDeriv(data.accountId);
       }
       else if (data.type === 'DISCONNECT') {
@@ -823,7 +919,7 @@ wss.on('connection', (ws) => {
       }
       else if (data.type === 'SET_SYMBOL') {
         state.selectedSymbol = data.symbol;
-        state.signalHistory = [];  // 🆕 Resetear historial al cambiar símbolo
+        state.signalHistory = [];
         state.totalSignals = 0;
         state.correctSignals = 0;
         log(`📊 Símbolo: ${data.symbol}`);
@@ -842,7 +938,7 @@ wss.on('connection', (ws) => {
       else if (data.type === 'CLOSE_TRADE') {
         closeTrade(data.contractId);
       }
-      else if (data.type === 'RESET_SIGNALS') {  // 🆕 Resetear estadísticas
+      else if (data.type === 'RESET_SIGNALS') {
         state.signalHistory = [];
         state.totalSignals = 0;
         state.correctSignals = 0;
@@ -864,7 +960,7 @@ wss.on('connection', (ws) => {
 
 server.listen(PORT, () => {
   console.log(`\n╔══════════════════════════════════════════╗`);
-  console.log(`║  🚀 Deriv Trader Pro - Reversión Media   ║`);
+  console.log(`║  🚀 Deriv Trader Pro - Stable Connection ║`);
   console.log(`║  🌐 Puerto: ${PORT}                          ║`);
   console.log(`╚══════════════════════════════════════════╝\n`);
   loadAccounts();
@@ -902,6 +998,7 @@ function getHTML() {
     .status-indicator { text-align: center; padding: 10px; border-radius: 6px; font-weight: bold; margin-bottom: 10px; }
     .status-connected { background: rgba(46, 160, 67, 0.2); color: #2ea043; border: 1px solid #2ea043; }
     .status-disconnected { background: rgba(218, 54, 51, 0.2); color: #da3633; border: 1px solid #da3633; }
+    .status-connecting { background: rgba(210, 153, 34, 0.2); color: #d29922; border: 1px solid #d29922; }
     .balance-display { text-align: center; padding: 15px; background: #0d1117; border-radius: 6px; margin-bottom: 10px; }
     .balance-value { font-size: 28px; font-weight: bold; color: #2ea043; font-family: 'Courier New', monospace; }
     .chart-container { position: relative; height: 400px; background: #0d1117; border-radius: 6px; padding: 10px; }
@@ -939,6 +1036,7 @@ function getHTML() {
     .state-volatile { background: rgba(210, 153, 34, 0.2); color: #d29922; }
     .cooldown-indicator { text-align: center; padding: 6px; border-radius: 4px; font-size: 11px; margin-bottom: 10px; display: none; }
     .cooldown-active { background: rgba(210, 153, 34, 0.2); color: #d29922; display: block; }
+    .connection-info { font-size: 10px; color: #8b949e; text-align: center; margin-top: 5px; }
   </style>
 </head>
 <body>
@@ -948,6 +1046,7 @@ function getHTML() {
         <div class="card">
           <h3>🔌 Conexión</h3>
           <div id="statusIndicator" class="status-indicator status-disconnected">Desconectado</div>
+          <div class="connection-info" id="connectionInfo"></div>
           <select id="accountSelect"><option>Cargando...</option></select>
           <div class="btn-row">
             <button class="btn-primary" onclick="connect()">Conectar</button>
@@ -979,24 +1078,14 @@ function getHTML() {
       <div>
         <div class="card">
           <h3>📈 Gráfico - <span id="chartTitle">R_75 (60s)</span></h3>
-          
-          <!-- 🆕 Estado del mercado -->
           <div id="marketState" class="market-state state-ranging">Mercado: Neutral</div>
-          
           <div class="temperature-gauge">
             <div style="font-size: 11px; color: #8b949e;">🎯 SEÑAL DE REVERSIÓN</div>
             <div class="temperature-value temperature-low" id="temperatureValue">0°C</div>
             <div style="font-size: 12px; color: #8b949e;" id="temperatureDirection">Esperando...</div>
-            <div style="font-size: 10px; color: #8b949e; margin-top: 5px;">
-              Estrategia: Reversión a la Media
-            </div>
+            <div style="font-size: 10px; color: #8b949e; margin-top: 5px;">Estrategia: Reversión a la Media</div>
           </div>
-          
-          <!-- 🆕 Cooldown indicator -->
-          <div id="cooldownIndicator" class="cooldown-indicator">
-            ⏳ Cooldown: <span id="cooldownTime">0</span>s
-          </div>
-          
+          <div id="cooldownIndicator" class="cooldown-indicator">⏳ Cooldown: <span id="cooldownTime">0</span>s</div>
           <div class="chart-container">
             <canvas id="mainChart"></canvas>
           </div>
@@ -1025,7 +1114,6 @@ function getHTML() {
       </div>
       
       <div>
-        <!-- 🆕 Panel de estadísticas de señales -->
         <div class="card">
           <h3>📊 Efectividad de Señales</h3>
           <div class="signal-stats">
@@ -1043,7 +1131,6 @@ function getHTML() {
             </div>
           </div>
           <button class="btn-secondary" onclick="resetSignals()" style="font-size: 11px;">🔄 Resetear estadísticas</button>
-          
           <h3 style="margin-top: 15px;">📝 Historial</h3>
           <div class="signal-history" id="signalHistory">
             <div style="text-align: center; color: #8b949e; padding: 10px;">Sin datos</div>
@@ -1073,7 +1160,7 @@ function getHTML() {
     let currentGranularity = 60;
     let currentSymbol = 'R_75';
     let lastSignalTime = 0;
-    const SIGNAL_COOLDOWN = 30000; // 30 segundos
+    const SIGNAL_COOLDOWN = 30000;
     
     ws.onopen = () => addLog('✅ Conectado al servidor', 'success');
     ws.onmessage = (e) => {
@@ -1081,7 +1168,7 @@ function getHTML() {
       catch (err) { console.error(err); }
     };
     ws.onclose = () => {
-      addLog('🔌 Desconectado', 'warn');
+      addLog('🔌 Desconectado del servidor', 'warn');
       setTimeout(() => window.location.reload(), 3000);
     };
     
@@ -1118,11 +1205,13 @@ function getHTML() {
         document.getElementById('statusIndicator').textContent = 'Conectado a ' + data.accountId;
         document.getElementById('btnDisconnect').disabled = false;
         document.getElementById('accountInfo').textContent = data.accountId;
+        document.getElementById('connectionInfo').textContent = '💓 Heartbeat activo';
       }
       else if (data.type === 'DISCONNECTED') {
         document.getElementById('statusIndicator').className = 'status-indicator status-disconnected';
         document.getElementById('statusIndicator').textContent = 'Desconectado';
         document.getElementById('btnDisconnect').disabled = true;
+        document.getElementById('connectionInfo').textContent = '';
       }
       else if (data.type === 'BALANCE_UPDATE') {
         updateBalance(data.balance);
@@ -1187,7 +1276,6 @@ function getHTML() {
       document.getElementById('balanceValue').textContent = '$' + balance.toFixed(2);
     }
     
-    // 🆕 Actualizar estado del mercado
     function updateMarketState(marketState) {
       const el = document.getElementById('marketState');
       const states = {
@@ -1289,7 +1377,6 @@ function getHTML() {
       });
     }
     
-    // 🆕 Actualizar estadísticas de señales
     function updateSignalStats(stats) {
       document.getElementById('totalSignals').textContent = stats.totalSignals || 0;
       document.getElementById('correctSignals').textContent = stats.correctSignals || 0;
@@ -1347,7 +1434,6 @@ function getHTML() {
       document.querySelectorAll('#granularitySelector .duration-btn').forEach(btn => {
         btn.classList.remove('active');
       });
-      // Re-activar el botón correspondiente
       const buttons = document.querySelectorAll('#granularitySelector .duration-btn');
       const granMap = { 0: 0, 15: 1, 30: 2, 60: 3 };
       if (granMap[gran] !== undefined && buttons[granMap[gran]]) {
@@ -1369,8 +1455,6 @@ function getHTML() {
     
     function trade(direction) {
       const stake = parseFloat(document.getElementById('stakeInput').value);
-      
-      // 🆕 Verificar cooldown en el cliente también
       const now = Date.now();
       const timeSinceLast = now - lastSignalTime;
       if (timeSinceLast < SIGNAL_COOLDOWN) {
@@ -1378,7 +1462,6 @@ function getHTML() {
         addLog('⏳ Espera ' + waitSecs + 's antes de operar', 'warn');
         return;
       }
-      
       ws.send(JSON.stringify({ type: 'TRADE', direction, duration: selectedDuration, durationUnit: selectedDurationUnit, stake }));
       lastSignalTime = now;
     }
@@ -1388,7 +1471,6 @@ function getHTML() {
       ws.send(JSON.stringify({ type: 'CLOSE_TRADE', contractId }));
     }
     
-    // 🆕 Resetear estadísticas
     function resetSignals() {
       if (confirm('¿Resetear estadísticas de señales?')) {
         ws.send(JSON.stringify({ type: 'RESET_SIGNALS' }));
@@ -1396,7 +1478,6 @@ function getHTML() {
       }
     }
     
-    // 🆕 Actualizar cooldown visual
     setInterval(() => {
       const now = Date.now();
       const timeSinceLast = now - lastSignalTime;
