@@ -19,14 +19,13 @@ const state = {
   derivWs: null,
   balance: null,
   isConnected: false,
-  isConnecting: false, // 🆕 Evita reconexiones duplicadas
+  isConnecting: false,
   reconnectAttempts: 0,
   maxReconnectAttempts: 5,
-  reconnectTimeout: null, // 🆕 Para cancelar reconexiones pendientes
-  heartbeatInterval: null, // 🆕 Para limpiar el heartbeat al desconectar
+  reconnectTimeout: null,
+  heartbeatInterval: null,
   logs: [],
   
-  // Trading
   selectedSymbol: 'R_75',
   granularity: 60,
   candles: [],
@@ -34,7 +33,6 @@ const state = {
   lastPrice: 0,
   tickCount: 0,
   
-  // Indicadores
   ema20: [],
   ema50: [],
   bbUpper: [],
@@ -42,22 +40,18 @@ const state = {
   bbMid: [],
   rsi: [],
   
-  // Temperatura
   temperature: 0,
   temperatureDirection: null,
   lastSignalTime: 0,
   signalCooldown: 30000,
   
-  // Historial
   signalHistory: [],
   totalSignals: 0,
   correctSignals: 0,
   
-  // Operaciones
   activeTrades: [],
   tradeCounter: 0,
   
-  // Estado del mercado
   marketState: 'neutral',
   volatility: 0
 };
@@ -198,7 +192,8 @@ function calculateTemperature() {
   let callScore = 0;
   let putScore = 0;
   
-  const bbPosition = (lastClose - lastBBLower) / (lastBBUpper - lastBBLower);
+  const bbRange = lastBBUpper - lastBBLower;
+  const bbPosition = bbRange > 0 ? (lastClose - lastBBLower) / bbRange : 0.5;
   
   if (bbPosition < 0.1) callScore += 40;
   else if (bbPosition > 0.9) putScore += 40;
@@ -214,12 +209,8 @@ function calculateTemperature() {
   if (distanceFromMid < -0.003) callScore += 25;
   else if (distanceFromMid > 0.003) putScore += 25;
   
-  if (state.marketState === 'trending_up' && putScore > callScore) {
-    putScore *= 0.5;
-  }
-  if (state.marketState === 'trending_down' && callScore > putScore) {
-    callScore *= 0.5;
-  }
+  if (state.marketState === 'trending_up' && putScore > callScore) putScore *= 0.5;
+  if (state.marketState === 'trending_down' && callScore > putScore) callScore *= 0.5;
   
   if (volatilityRatio > 0.008) {
     callScore *= 0.7;
@@ -227,19 +218,16 @@ function calculateTemperature() {
   }
   
   let direction = null;
-  let maxScore = Math.max(callScore, putScore);
+  const maxScore = Math.max(callScore, putScore);
   
-  if (callScore > putScore && callScore >= 30) {
-    direction = 'CALL';
-  } else if (putScore > callScore && putScore >= 30) {
-    direction = 'PUT';
-  }
+  if (callScore > putScore && callScore >= 30) direction = 'CALL';
+  else if (putScore > callScore && putScore >= 30) direction = 'PUT';
   
   state.temperature = Math.min(100, Math.round(maxScore));
   state.temperatureDirection = direction;
   
   if (state.tickCount % 10 === 0) {
-    log(`🌡️ Temp: ${state.temperature}°C | ${direction || 'NEUTRAL'} | RSI: ${lastRsi.toFixed(1)} | BB pos: ${bbPosition.toFixed(2)} | Mercado: ${state.marketState}`);
+    log(`🌡️ Temp: ${state.temperature}°C | ${direction || 'NEUTRAL'} | RSI: ${lastRsi.toFixed(1)} | BB: ${bbPosition.toFixed(2)} | ${state.marketState}`);
   }
 }
 
@@ -295,34 +283,29 @@ async function getPrivateUrl(accountId) {
 }
 
 // ==========================================
-// 🆕 CONEXIÓN A DERIV MEJORADA
+// CONEXIÓN A DERIV MEJORADA
 // ==========================================
 async function connectToDeriv(accountId) {
-  // 🆕 Evitar reconexiones duplicadas
   if (state.isConnecting) {
-    log('⚠️ Ya hay una conexión en proceso, esperando...', 'warn');
+    log('⚠️ Ya hay una conexión en proceso', 'warn');
     return;
   }
   
-  // 🆕 Cancelar cualquier reconexión pendiente
   if (state.reconnectTimeout) {
     clearTimeout(state.reconnectTimeout);
     state.reconnectTimeout = null;
   }
   
-  // 🆕 Limpiar heartbeat anterior
   if (state.heartbeatInterval) {
     clearInterval(state.heartbeatInterval);
     state.heartbeatInterval = null;
   }
   
-  // Cerrar conexión anterior si existe
   if (state.derivWs) {
     try {
       state.derivWs.removeAllListeners();
-      if (state.derivWs.readyState === WebSocket.OPEN || 
-          state.derivWs.readyState === WebSocket.CONNECTING) {
-        state.derivWs.close(1000, 'Reconexión manual');
+      if (state.derivWs.readyState === WebSocket.OPEN || state.derivWs.readyState === WebSocket.CONNECTING) {
+        state.derivWs.close(1000, 'Reconexión');
       }
     } catch (e) {}
     state.derivWs = null;
@@ -337,13 +320,10 @@ async function connectToDeriv(accountId) {
   
   try {
     const privateUrl = await getPrivateUrl(accountId);
-    if (!privateUrl) {
-      throw new Error('URL privada no disponible - token OTP puede haber expirado');
-    }
+    if (!privateUrl) throw new Error('URL privada no disponible');
     
     state.derivWs = new WebSocket(privateUrl, { 
       headers: { 'Deriv-App-ID': DERIV_APP_ID },
-      // 🆕 Opciones de WebSocket para mayor estabilidad
       handshakeTimeout: 10000,
       perMessageDeflate: false
     });
@@ -353,7 +333,7 @@ async function connectToDeriv(accountId) {
       if (!connectionEstablished) {
         log('⏱️ Timeout de conexión (10s)', 'error');
         state.isConnecting = false;
-        handleConnectionFailure('Timeout de conexión');
+        scheduleReconnect(accountId);
       }
     }, 10000);
     
@@ -365,16 +345,10 @@ async function connectToDeriv(accountId) {
       state.reconnectAttempts = 0;
       
       log(`🟢 Conectado a Deriv (${accountId})`);
-      
-      // 🆕 Iniciar heartbeat CADA 15 SEGUNDOS (crítico)
       startHeartbeat();
       
-      // Suscribirse al balance
       state.derivWs.send(JSON.stringify({ balance: 1, subscribe: 1 }));
-      
-      // Suscribirse a velas/ticks
       subscribeToCandles();
-      
       broadcast({ type: 'CONNECTED', accountId });
     });
     
@@ -391,18 +365,12 @@ async function connectToDeriv(accountId) {
       clearTimeout(connectionTimeout);
       state.isConnecting = false;
       state.isConnected = false;
-      
-      // 🆕 Limpiar heartbeat
       stopHeartbeat();
       
-      const code = event?.code || 'desconocido';
-      const reason = event?.reason || 'sin razón';
-      log(`🔴 Deriv cerrado (código: ${code}, razón: ${reason})`, 'warn');
+      const code = event?.code || 0;
+      log(`🔴 Deriv cerrado (código: ${code})`, 'warn');
       broadcast({ type: 'DISCONNECTED' });
       
-      // 🆕 Solo reconectar si fue una desconexión "normal"
-      // Códigos 1000-1001 = cierre normal, no reconectar
-      // Códigos 1006 = error de red, SÍ reconectar
       if (code === 1000 || code === 1001) {
         log('ℹ️ Cierre normal, no se reconectará automáticamente', 'info');
         return;
@@ -415,32 +383,22 @@ async function connectToDeriv(accountId) {
       clearTimeout(connectionTimeout);
       state.isConnecting = false;
       log(`❌ Error WebSocket: ${err.message}`, 'error');
-      handleConnectionFailure(err.message);
     });
     
   } catch (error) {
     state.isConnecting = false;
     log(`❌ Error conectando: ${error.message}`, 'error');
-    handleConnectionFailure(error.message);
+    scheduleReconnect(accountId);
   }
 }
 
-// 🆕 Función para manejar fallos de conexión
-function handleConnectionFailure(reason) {
-  if (state.selectedAccountId) {
-    scheduleReconnect(state.selectedAccountId);
-  }
-}
-
-// 🆕 Programar reconexión con backoff exponencial
 function scheduleReconnect(accountId) {
   if (state.reconnectAttempts >= state.maxReconnectAttempts) {
-    log(`❌ Máximo de reconexiones alcanzado (${state.maxReconnectAttempts}). Deteniendo.`, 'error');
+    log(`❌ Máximo de reconexiones alcanzado (${state.maxReconnectAttempts})`, 'error');
     state.isConnecting = false;
     return;
   }
   
-  // 🆕 Backoff exponencial: 3s, 6s, 12s, 24s, 48s
   const delay = Math.min(3000 * Math.pow(2, state.reconnectAttempts), 30000);
   state.reconnectAttempts++;
   
@@ -451,18 +409,16 @@ function scheduleReconnect(accountId) {
   }, delay);
 }
 
-// 🆕 Iniciar heartbeat (CRÍTICO para mantener conexión)
 function startHeartbeat() {
   stopHeartbeat();
   state.heartbeatInterval = setInterval(() => {
     if (state.derivWs && state.derivWs.readyState === WebSocket.OPEN) {
       state.derivWs.send(JSON.stringify({ ping: 1 }));
     }
-  }, 15000); // Cada 15 segundos
+  }, 15000);
   log('💓 Heartbeat iniciado (cada 15s)', 'info');
 }
 
-// 🆕 Detener heartbeat
 function stopHeartbeat() {
   if (state.heartbeatInterval) {
     clearInterval(state.heartbeatInterval);
@@ -471,7 +427,6 @@ function stopHeartbeat() {
 }
 
 function disconnectFromDeriv() {
-  // 🆕 Cancelar reconexiones pendientes
   if (state.reconnectTimeout) {
     clearTimeout(state.reconnectTimeout);
     state.reconnectTimeout = null;
@@ -482,8 +437,7 @@ function disconnectFromDeriv() {
   if (state.derivWs) {
     try {
       state.derivWs.removeAllListeners();
-      if (state.derivWs.readyState === WebSocket.OPEN || 
-          state.derivWs.readyState === WebSocket.CONNECTING) {
+      if (state.derivWs.readyState === WebSocket.OPEN || state.derivWs.readyState === WebSocket.CONNECTING) {
         state.derivWs.close(1000, 'Desconexión manual');
       }
     } catch (e) {}
@@ -506,7 +460,7 @@ function disconnectFromDeriv() {
 // ==========================================
 function subscribeToCandles() {
   if (!state.derivWs || state.derivWs.readyState !== WebSocket.OPEN) {
-    log('⚠️ No se puede suscribir: WebSocket no está abierto', 'warn');
+    log('⚠️ WebSocket no está abierto', 'warn');
     return;
   }
   
@@ -695,7 +649,6 @@ function handleDerivMessage(msg) {
     }
   }
   
-  // 🆕 Responder al ping de Deriv con pong
   if (msg.ping !== undefined) {
     if (state.derivWs && state.derivWs.readyState === WebSocket.OPEN) {
       state.derivWs.send(JSON.stringify({ pong: 1 }));
@@ -813,7 +766,7 @@ function executeTrade(direction, duration, durationUnit, stake) {
 function closeTrade(contractId) {
   const trade = state.activeTrades.find(t => t.contractId === contractId);
   if (!trade) {
-    log('❌ Trade no encontrado', 'error');
+    log(`❌ Trade no encontrado: ${contractId}`, 'error');
     return;
   }
   if (trade.closed) {
@@ -906,7 +859,6 @@ wss.on('connection', (ws) => {
         await loadAccounts();
       }
       else if (data.type === 'CONNECT') {
-        // 🆕 Cancelar reconexiones automáticas antes de conectar manualmente
         if (state.reconnectTimeout) {
           clearTimeout(state.reconnectTimeout);
           state.reconnectTimeout = null;
@@ -942,7 +894,7 @@ wss.on('connection', (ws) => {
         state.signalHistory = [];
         state.totalSignals = 0;
         state.correctSignals = 0;
-        log('🔄 Estadísticas de señales reseteadas');
+        log('🔄 Estadísticas reseteadas');
         broadcastSignalStats();
       }
       else if (data.type === 'PING') {
@@ -975,7 +927,7 @@ function getHTML() {
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
-  <title>Deriv Trader Pro - Reversión a la Media</title>
+  <title>Deriv Trader Pro</title>
   <script src="https://cdn.jsdelivr.net/npm/chart.js"><\/script>
   <style>
     * { box-sizing: border-box; margin: 0; padding: 0; font-family: 'Segoe UI', sans-serif; }
@@ -993,12 +945,12 @@ function getHTML() {
     .btn-danger { background: #da3633; color: white; border-color: #da3633; }
     .btn-call { background: #2ea043; color: white; font-size: 16px; padding: 15px; }
     .btn-put { background: #da3633; color: white; font-size: 16px; padding: 15px; }
-    .btn-close { background: #d29922; color: white; font-size: 10px; padding: 4px 8px; width: auto; }
+    .btn-close { background: #d29922; color: white; font-size: 10px; padding: 4px 8px; width: auto; border: none; border-radius: 3px; cursor: pointer; }
+    .btn-close:hover { background: #e3a82d; }
     .btn-secondary { background: #30363d; color: white; border-color: #30363d; }
     .status-indicator { text-align: center; padding: 10px; border-radius: 6px; font-weight: bold; margin-bottom: 10px; }
     .status-connected { background: rgba(46, 160, 67, 0.2); color: #2ea043; border: 1px solid #2ea043; }
     .status-disconnected { background: rgba(218, 54, 51, 0.2); color: #da3633; border: 1px solid #da3633; }
-    .status-connecting { background: rgba(210, 153, 34, 0.2); color: #d29922; border: 1px solid #d29922; }
     .balance-display { text-align: center; padding: 15px; background: #0d1117; border-radius: 6px; margin-bottom: 10px; }
     .balance-value { font-size: 28px; font-weight: bold; color: #2ea043; font-family: 'Courier New', monospace; }
     .chart-container { position: relative; height: 400px; background: #0d1117; border-radius: 6px; padding: 10px; }
@@ -1349,6 +1301,7 @@ function getHTML() {
       }
     }
     
+    // ✅ FUNCIÓN CORREGIDA: Usa event delegation en lugar de onclick inline
     function updateTrades(trades) {
       const list = document.getElementById('tradesList');
       const active = trades.filter(t => !t.closed);
@@ -1369,11 +1322,26 @@ function getHTML() {
         
         const status = t.closed ? (t.profit >= 0 ? '✅' : '❌') : (t.pending ? '⏳' : '🟢');
         const profit = t.closed ? '$' + t.profit.toFixed(2) : (t.currentProfit !== undefined ? '$' + t.currentProfit.toFixed(2) : '...');
-        const closeBtn = t.closed || t.pending ? '' : '<button class="btn-close" onclick="closeTrade(\\'' + t.contractId + '\\')">Cerrar</button>';
         const tempInfo = t.signalTemperature ? ' (Temp: ' + t.signalTemperature + '°C)' : '';
+        
+        // ✅ Usa data-contract-id en lugar de onclick
+        const closeBtn = (t.closed || t.pending || !t.contractId) 
+          ? '' 
+          : '<button class="btn-close" data-contract-id="' + t.contractId + '">Cerrar</button>';
         
         item.innerHTML = '<div><b>' + t.direction + '</b> $' + t.stake + ' ' + t.duration + t.durationUnit + tempInfo + '<br><span style="font-size: 10px; color: #8b949e;">' + status + ' ' + profit + '</span></div><div>' + closeBtn + '</div>';
         list.appendChild(item);
+      });
+      
+      // ✅ Event delegation: un solo listener para todos los botones
+      list.querySelectorAll('.btn-close').forEach(btn => {
+        btn.addEventListener('click', function() {
+          const contractId = this.getAttribute('data-contract-id');
+          if (contractId) {
+            addLog('🔒 Cerrando operación: ' + contractId, 'warn');
+            ws.send(JSON.stringify({ type: 'CLOSE_TRADE', contractId: contractId }));
+          }
+        });
       });
     }
     
@@ -1412,7 +1380,7 @@ function getHTML() {
     function connect() {
       const accountId = document.getElementById('accountSelect').value;
       if (!accountId) { addLog('⚠️ Selecciona cuenta', 'warn'); return; }
-      ws.send(JSON.stringify({ type: 'CONNECT', accountId }));
+      ws.send(JSON.stringify({ type: 'CONNECT', accountId: accountId }));
     }
     
     function disconnect() {
@@ -1421,7 +1389,7 @@ function getHTML() {
     
     function changeSymbol() {
       const symbol = document.getElementById('symbolSelect').value;
-      ws.send(JSON.stringify({ type: 'SET_SYMBOL', symbol }));
+      ws.send(JSON.stringify({ type: 'SET_SYMBOL', symbol: symbol }));
     }
     
     function setGranularity(gran, btn) {
@@ -1462,13 +1430,20 @@ function getHTML() {
         addLog('⏳ Espera ' + waitSecs + 's antes de operar', 'warn');
         return;
       }
-      ws.send(JSON.stringify({ type: 'TRADE', direction, duration: selectedDuration, durationUnit: selectedDurationUnit, stake }));
+      ws.send(JSON.stringify({ 
+        type: 'TRADE', 
+        direction: direction, 
+        duration: selectedDuration, 
+        durationUnit: selectedDurationUnit, 
+        stake: stake 
+      }));
       lastSignalTime = now;
     }
     
+    // ✅ La función closeTrade queda como respaldo, pero ahora se usa event delegation
     function closeTrade(contractId) {
       addLog('🔒 Cerrando operación: ' + contractId, 'warn');
-      ws.send(JSON.stringify({ type: 'CLOSE_TRADE', contractId }));
+      ws.send(JSON.stringify({ type: 'CLOSE_TRADE', contractId: contractId }));
     }
     
     function resetSignals() {
