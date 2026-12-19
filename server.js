@@ -611,7 +611,7 @@ function handleDerivMessage(msg) {
       const profit = parseFloat(contract.profit);
       const isWin = profit > 0;
       
-      const trade = state.activeTrades.find(t => t.contractId === contractId);
+      const trade = state.activeTrades.find(t => Number(t.contractId) === Number(contractId));
       if (trade) {
         trade.closed = true;
         trade.profit = profit;
@@ -622,7 +622,7 @@ function handleDerivMessage(msg) {
         broadcastSignalStats();
       }
     } else {
-      const trade = state.activeTrades.find(t => t.contractId === contractId);
+      const trade = state.activeTrades.find(t => Number(t.contractId) === Number(contractId));
       if (trade) {
         trade.currentProfit = parseFloat(contract.profit);
         trade.currentSpot = parseFloat(contract.current_spot || 0);
@@ -639,7 +639,7 @@ function handleDerivMessage(msg) {
     const soldFor = parseFloat(msg.sell.sold_for);
     log(`✅ Cerrado: ${msg.sell.contract_id} | $${soldFor.toFixed(2)}`);
     
-    const trade = state.activeTrades.find(t => t.contractId === msg.sell.contract_id);
+    const trade = state.activeTrades.find(t => Number(t.contractId) === Number(msg.sell.contract_id));
     if (trade) {
       trade.closed = true;
       trade.profit = soldFor - (trade.buyPrice || trade.stake);
@@ -763,23 +763,31 @@ function executeTrade(direction, duration, durationUnit, stake) {
   state.derivWs.send(JSON.stringify(proposal));
 }
 
+// ✅ FUNCIÓN CORREGIDA: Comparación numérica de contractId
 function closeTrade(contractId) {
-  const trade = state.activeTrades.find(t => t.contractId === contractId);
+  // Convertir a número para comparación correcta
+  const contractIdNum = Number(contractId);
+  
+  const trade = state.activeTrades.find(t => Number(t.contractId) === contractIdNum);
+  
   if (!trade) {
-    log(`❌ Trade no encontrado: ${contractId}`, 'error');
+    log(`❌ Trade no encontrado: ${contractId} (buscado: ${contractIdNum})`, 'error');
+    log(`📋 Trades activos: ${state.activeTrades.map(t => `${t.id}(${t.contractId})`).join(', ')}`, 'warn');
     return;
   }
+  
   if (trade.closed) {
-    log('⚠️ Ya cerrado', 'warn');
+    log('⚠️ Trade ya cerrado', 'warn');
     return;
   }
+  
   if (!state.derivWs || state.derivWs.readyState !== WebSocket.OPEN) {
     log('❌ Sin conexión', 'error');
     return;
   }
   
   log(`🔒 Cerrando: ${contractId}`);
-  state.derivWs.send(JSON.stringify({ sell: contractId, price: 0 }));
+  state.derivWs.send(JSON.stringify({ sell: contractIdNum, price: 0 }));
 }
 
 function broadcastTrades() {
@@ -947,6 +955,7 @@ function getHTML() {
     .btn-put { background: #da3633; color: white; font-size: 16px; padding: 15px; }
     .btn-close { background: #d29922; color: white; font-size: 10px; padding: 4px 8px; width: auto; border: none; border-radius: 3px; cursor: pointer; }
     .btn-close:hover { background: #e3a82d; }
+    .btn-close:disabled { background: #555; cursor: not-allowed; }
     .btn-secondary { background: #30363d; color: white; border-color: #30363d; }
     .status-indicator { text-align: center; padding: 10px; border-radius: 6px; font-weight: bold; margin-bottom: 10px; }
     .status-connected { background: rgba(46, 160, 67, 0.2); color: #2ea043; border: 1px solid #2ea043; }
@@ -1301,7 +1310,7 @@ function getHTML() {
       }
     }
     
-    // ✅ FUNCIÓN CORREGIDA: Usa event delegation en lugar de onclick inline
+    // ✅ FUNCIÓN CORREGIDA: Event delegation + comparación numérica
     function updateTrades(trades) {
       const list = document.getElementById('tradesList');
       const active = trades.filter(t => !t.closed);
@@ -1324,20 +1333,25 @@ function getHTML() {
         const profit = t.closed ? '$' + t.profit.toFixed(2) : (t.currentProfit !== undefined ? '$' + t.currentProfit.toFixed(2) : '...');
         const tempInfo = t.signalTemperature ? ' (Temp: ' + t.signalTemperature + '°C)' : '';
         
-        // ✅ Usa data-contract-id en lugar de onclick
-        const closeBtn = (t.closed || t.pending || !t.contractId) 
-          ? '' 
-          : '<button class="btn-close" data-contract-id="' + t.contractId + '">Cerrar</button>';
+        // ✅ Solo mostrar botón si: NO cerrado, NO pendiente, Y tiene contractId
+        const showCloseBtn = !t.closed && !t.pending && t.contractId;
+        const closeBtn = showCloseBtn 
+          ? '<button class="btn-close" data-contract-id="' + t.contractId + '">Cerrar</button>'
+          : '';
         
         item.innerHTML = '<div><b>' + t.direction + '</b> $' + t.stake + ' ' + t.duration + t.durationUnit + tempInfo + '<br><span style="font-size: 10px; color: #8b949e;">' + status + ' ' + profit + '</span></div><div>' + closeBtn + '</div>';
         list.appendChild(item);
       });
       
-      // ✅ Event delegation: un solo listener para todos los botones
+      // ✅ Event delegation con feedback visual inmediato
       list.querySelectorAll('.btn-close').forEach(btn => {
         btn.addEventListener('click', function() {
           const contractId = this.getAttribute('data-contract-id');
           if (contractId) {
+            // ✅ Deshabilitar botón inmediatamente
+            this.disabled = true;
+            this.textContent = 'Cerrando...';
+            
             addLog('🔒 Cerrando operación: ' + contractId, 'warn');
             ws.send(JSON.stringify({ type: 'CLOSE_TRADE', contractId: contractId }));
           }
@@ -1438,12 +1452,6 @@ function getHTML() {
         stake: stake 
       }));
       lastSignalTime = now;
-    }
-    
-    // ✅ La función closeTrade queda como respaldo, pero ahora se usa event delegation
-    function closeTrade(contractId) {
-      addLog('🔒 Cerrando operación: ' + contractId, 'warn');
-      ws.send(JSON.stringify({ type: 'CLOSE_TRADE', contractId: contractId }));
     }
     
     function resetSignals() {
